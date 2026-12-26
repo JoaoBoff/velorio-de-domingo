@@ -6,6 +6,7 @@ import { createHash, randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Sala, ErroDeJogo } from './jogo.js';
+import { Fama } from './fama.js';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const baralho = JSON.parse(fs.readFileSync(path.join(AQUI, 'baralho.json'), 'utf8'));
@@ -45,7 +46,8 @@ function carregarArquivos(pasta) {
   return mapa;
 }
 
-export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, folga = 1_000, pasta = path.join(AQUI, 'public') } = {}) {
+export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, folga = 1_000, pasta = path.join(AQUI, 'public'), arquivoFama = null } = {}) {
+  const fama = new Fama(arquivoFama);
   const arquivos = carregarArquivos(pasta);
   const salas = new Map();
 
@@ -125,7 +127,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     if (salas.size >= MAX_SALAS) throw new ErroDeJogo('O servidor está lotado. Tenta daqui a pouco.');
     let codigo;
     do codigo = Array.from({ length: 4 }, () => LETRAS[randomInt(LETRAS.length)]).join(''); while (salas.has(codigo));
-    const sala = new Sala(codigo, baralho);
+    const sala = new Sala(codigo, baralho, fama);
     sala.conexoes = new Map();
     if (tempoJogada !== undefined) sala.tempoJogada = tempoJogada;
     if (tempoRoleta !== undefined) sala.tempoRoleta = tempoRoleta;
@@ -226,15 +228,16 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
   }, 25_000);
   servidor.on('close', () => {
     clearInterval(fichas); clearInterval(batida);
+    fama.gravar();
     for (const s of salas.values()) { clearTimeout(s.relogio); clearTimeout(s.faxina); }
   });
-  servidor.encerrar = () => { for (const ws of wss.clients) ws.terminate(); wss.close(); servidor.close(); };
+  servidor.encerrar = () => { for (const ws of wss.clients) ws.terminate(); wss.close(); servidor.close(); fama.gravar(); };
   return servidor;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const porta = Number(process.env.PORT) || 3000;
-  const s = criarServidor();
+  const s = criarServidor({ arquivoFama: path.join(process.env.DADOS || path.join(AQUI, 'dados'), 'fama.json') });
   s.listen(porta, () => console.log(`Velório de Domingo na porta ${porta}`));
   for (const sinal of ['SIGTERM', 'SIGINT']) process.on(sinal, () => { s.encerrar(); setTimeout(() => process.exit(0), 500).unref(); });
 }

@@ -1,5 +1,6 @@
 // Regras do jogo. Não sabe nada de rede: o server.js chama e distribui o estado.
 import { randomUUID, randomInt } from 'node:crypto';
+import { Fama } from './fama.js';
 
 export const MAO = 7;
 export const MIN_JOGADORES = 3;
@@ -66,9 +67,10 @@ export const normalizarPergunta = (t) => t.replace(/_{2,}/g, '____');
 export const lacunas = (t) => Math.min(3, Math.max(1, (t.match(/____/g) || []).length));
 
 export class Sala {
-  constructor(codigo, baralho) {
+  constructor(codigo, baralho, fama = new Fama()) {
     this.codigo = codigo;
     this.base = baralho;
+    this.fama = fama;
     this.jogadores = [];
     this.dono = null;
     this.config = { meta: 5, baralho: 'misturado' };
@@ -89,6 +91,7 @@ export class Sala {
     this.ordem = [];
     this.vencedores = []; // autores das jogadas escolhidas
     this.ganhos = new Map(); // pontos que cada um ganhou ou perdeu na rodada
+    this.subiram = []; // cartas que subiram de nível na rodada
     this.regra = null;
     this.passadas = new Map(); // quem passa -> id da carta, que fica na mão até todos escolherem
     this.votos = new Map(); // quem vota -> autor da jogada
@@ -257,6 +260,7 @@ export class Sala {
     this.ordem = [];
     this.vencedores = []; // autores das jogadas escolhidas
     this.ganhos = new Map(); // pontos que cada um ganhou ou perdeu na rodada
+    this.subiram = [];
     const n = this.jogadores.length;
     const atual = this.jogadores.findIndex((j) => j.id === this.juiz);
     if (atual >= 0) this.indiceJuiz = atual;
@@ -390,6 +394,11 @@ export class Sala {
     }
     const juiz = this.regra === 'propina' && this.achar(this.juiz);
     if (juiz) this.pontuar(juiz, 1);
+    this.subiram = this.fama.registrar(
+      this.pergunta,
+      [...this.jogadas].map(([a, cartas]) => ({ cartas, venceu: autores.includes(a) })),
+      this.regra !== 'sorteio' && !this.automatica,
+    );
     for (const cartas of this.jogadas.values()) this.descarte.push(...cartas);
     this.fase = this.jogadores.some((j) => j.pontos >= this.config.meta) ? 'fim' : 'resultado';
   }
@@ -448,6 +457,7 @@ export class Sala {
     const eu = this.achar(id);
     const revelado = this.fase === 'resultado' || this.fase === 'fim';
     const soma = (campo) => this.jogadores.reduce((t, j) => t + j[campo].length, 0);
+    const comNivel = (c) => ({ ...c, nivel: this.fama.nivelResposta(c) });
     return {
       t: 'estado', codigo: this.codigo, fase: this.fase, rodada: this.rodada,
       eu: id, dono: this.dono, juiz: this.juiz, config: this.config,
@@ -456,11 +466,13 @@ export class Sala {
       jogadores: this.jogadores.map((j) => ({ id: j.id, nome: j.nome, pontos: j.pontos, online: j.online, jogou: this.jogadas.has(j.id), pronto: this.pronto(j), ganhou: this.ganhos.get(j.id) ?? 0 })),
       roleta: REGRAS, regra: this.regra,
       pergunta: this.pergunta,
+      nivelPergunta: this.pergunta ? this.fama.nivelPergunta(this.pergunta) : 0,
+      subiram: this.subiram,
       lacunas: this.quantas(),
-      mao: this.regra === 'cegas' && this.fase === 'jogando' ? eu.mao.map(({ id }) => ({ id, texto: '', oculta: true })) : eu.mao,
+      mao: this.regra === 'cegas' && this.fase === 'jogando' ? eu.mao.map(({ id }) => ({ id, texto: '', oculta: true })) : eu.mao.map(comNivel),
       jogadas: ['julgando', 'votando'].includes(this.fase) || revelado
         ? this.ordem.filter((a) => this.jogadas.has(a)).map((a) => ({
-            cartas: this.jogadas.get(a).map(({ texto, imagem }) => ({ texto, imagem })),
+            cartas: this.jogadas.get(a).map(({ texto, imagem }) => comNivel({ texto, imagem })),
             ...((revelado || this.regra === 'aberta') && { autor: this.achar(a)?.nome ?? 'Quem saiu' }),
             ...(revelado && { venceu: this.vencedores.includes(a) }),
             ...(revelado && this.regra === 'mesa' && { votos: this.contarVotos(a) }),

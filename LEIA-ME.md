@@ -13,6 +13,16 @@ No cliente, `mesa.gd` é a cena 3D (circo, plateia, bonecos, cartas na mesa), `m
 
 Toda rodada começa com a roleta, que sorteia uma regra para a mesa (nunca a mesma duas vezes seguidas). As regras estão na lista `REGRAS`, em `servidor/jogo.js`. Para tirar uma do jogo, basta apagar a linha dela.
 
+## Cartas raras, épicas e lendárias
+
+O nível de cada carta é automático e sai do que acontece nas partidas (`servidor/fama.js`).
+
+- **Resposta**: sobe quando ganha mais do que a sorte daria. Lendária é a que ganhou pelo menos 3 vezes e quase sempre vence. Se começar a perder, desce.
+- **Pergunta**: sobe quando cartas lendárias são jogadas nela com frequência. Lendária é a que teve carta lendária em pelo menos 3 rodadas e em metade das vezes que saiu.
+- Rodada decidida no sorteio, pelo relógio ou com uma jogada só não conta vitória nem derrota.
+
+A contagem vale para todas as salas do servidor e fica em `servidor/dados/fama.json` (ou na pasta da variável `DADOS`). O arquivo não guarda o texto das cartas, só um hash.
+
 ## Tempo
 
 Cada jogada (jogar, passar carta, votar ou julgar) tem 20 segundos. Quando o tempo acaba, vale a carta que a pessoa já tinha marcado; se não marcou, o jogo sorteia por ela. Os tempos são `TEMPO_JOGADA` e `TEMPO_ROLETA`, em `servidor/jogo.js`.
@@ -41,8 +51,9 @@ Exporta de novo (preset "Web"), que grava em `servidor/public`:
 2. No Coolify: novo recurso, a partir do repositório, Build Pack **Dockerfile**.
 3. Porta exposta: **3000**. Verificação de saúde: `/saude`.
 4. Põe um domínio com **https://**. O WebSocket usa o mesmo domínio, em `/ws`.
-5. Mantém **uma réplica só**: as salas ficam na memória do servidor. Um novo deploy encerra as partidas em andamento.
+5. Em armazenamento persistente (Persistent Storage), monta um volume em `/app/dados`. Sem ele, as cartas perdem o nível a cada deploy. O volume precisa aceitar escrita do usuário `node` (uid 1000).
+6. Mantém **uma réplica só**: as salas ficam na memória do servidor. Um novo deploy encerra as partidas em andamento.
 
-Não há banco de dados. As cartas de cada pessoa ficam guardadas no navegador dela.
+Não há banco de dados: só o arquivo com a fama das cartas. As cartas de cada pessoa ficam guardadas no navegador dela.
 
 As cartas de resposta podem ter imagem. O navegador reduz a foto para um JPEG de até 512 px e guarda junto com as cartas. Ao entrar numa sala, ele envia as imagens ao servidor, que as mantém só na memória, enquanto a sala existir (até 60 por pessoa, 150 KB cada, 256 MB no total).
