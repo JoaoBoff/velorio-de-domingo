@@ -2,13 +2,15 @@ class_name CampoWeb
 extends Node
 ## Põe um <input> do navegador exatamente sobre um LineEdit. O canvas não recebe
 ## acentos compostos nem abre o teclado do celular; o <input> faz as duas coisas.
+## Com `ao_escolher`, põe um seletor de imagem invisível sobre um botão: o navegador
+## só abre a galeria quando o toque cai direto num <input>.
 
 const JS := """
 window.velorio = {
   campos: {},
-  criar(id, valor, dica, max, foco, aoMudar, aoEnviar) {
+  criar(id, valor, dica, max, foco, envia, aoMudar, aoEnviar) {
     const c = document.createElement('input');
-    Object.assign(c, { type: 'text', value: valor, placeholder: dica, maxLength: max, autocomplete: 'off', enterKeyHint: 'done' });
+    Object.assign(c, { type: 'text', value: valor, placeholder: dica, maxLength: max, autocomplete: 'off', enterKeyHint: envia ? 'send' : 'done' });
     c.setAttribute('aria-label', dica);
     c.style.cssText = 'position:fixed;box-sizing:border-box;margin:0;border:3px solid transparent;outline:none;background:#fbf1dc;color:#1d1216;font-family:Georgia,serif;font-weight:600;z-index:5';
     c.onfocus = () => c.style.borderColor = '#f5b82e';
@@ -19,6 +21,46 @@ window.velorio = {
     this.campos[id] = c;
     if (foco && !matchMedia('(pointer: coarse)').matches) c.focus();
   },
+  definir(id, valor) { this.campos[id].value = valor; },
+  focar(id) { if (!matchMedia('(pointer: coarse)').matches) this.campos[id].focus(); },
+  // Insere na posição do cursor, com espaço em volta. Devolve false se não couber.
+  inserir(id, texto) {
+    const c = this.campos[id], a = c.value.slice(0, c.selectionStart), b = c.value.slice(c.selectionEnd);
+    const novo = (a && !a.endsWith(' ') ? ' ' : '') + texto + (/^[\\s.,;:!?]/.test(b) ? '' : ' ');
+    if (a.length + novo.length + b.length > c.maxLength) return false;
+    c.setRangeText(novo, a.length, a.length + (c.selectionEnd - c.selectionStart), 'end');
+    c.oninput();
+    return true;
+  },
+  criarArquivo(id, dica, aoEscolher) {
+    const c = document.createElement('input');
+    Object.assign(c, { type: 'file', accept: 'image/*', title: dica });
+    c.setAttribute('aria-label', dica);
+    c.style.cssText = 'position:fixed;box-sizing:border-box;margin:0;opacity:0;cursor:pointer;z-index:5';
+    c.onchange = async () => {
+      const arquivo = c.files[0];
+      c.value = '';
+      if (arquivo) aoEscolher(await this.reduzir(arquivo).catch(() => ''));
+    };
+    document.body.appendChild(c);
+    this.campos[id] = c;
+  },
+  // Qualquer foto vira um JPEG de até 512 px, em base64. O fundo claro cobre a transparência.
+  async reduzir(arquivo) {
+    const url = URL.createObjectURL(arquivo), img = new Image();
+    try {
+      img.src = url;
+      await img.decode();
+      const e = Math.min(1, 512 / Math.max(img.naturalWidth, img.naturalHeight)), k = document.createElement('canvas');
+      k.width = Math.max(1, Math.round(img.naturalWidth * e)); k.height = Math.max(1, Math.round(img.naturalHeight * e));
+      const x = k.getContext('2d');
+      x.fillStyle = '#fbf1dc'; x.fillRect(0, 0, k.width, k.height);
+      x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, k.width, k.height);
+      let q = 0.85, dados;
+      do { dados = k.toDataURL('image/jpeg', q).split(',')[1]; q -= 0.15; } while (dados.length > 190000 && q > 0.2);
+      return dados;
+    } finally { URL.revokeObjectURL(url); }
+  },
   mover(id, x, y, w, h, fonte) {
     const s = this.campos[id].style, k = document.querySelector('canvas');
     const r = k.getBoundingClientRect(), e = r.width / k.width;
@@ -27,14 +69,15 @@ window.velorio = {
     s.fontSize = Math.max(16, fonte * e) + 'px'; s.padding = '0 ' + 9 * e + 'px'; s.borderRadius = 8 * e + 'px';
   },
   tirar(id) { this.campos[id]?.remove(); delete this.campos[id]; },
-  digitando() { return document.activeElement?.tagName === 'INPUT'; }
+  digitando() { return document.activeElement?.type === 'text'; }
 };
 """
 
 static var _ponte: JavaScriptObject
 static var _contador := 0
 
-var campo: LineEdit
+var campo: Control
+var ao_escolher := Callable()
 var foco := false
 var _id := ""
 var _ultimo := Rect2()
@@ -53,12 +96,28 @@ func _ready() -> void:
 	campo = get_parent()
 	_contador += 1
 	_id = "c%d" % _contador
+	if ao_escolher.is_valid():
+		_ao_mudar = JavaScriptBridge.create_callback(func(a: Array) -> void: ao_escolher.call(str(a[0])))
+		ponte().criarArquivo(_id, "Escolher imagem", _ao_mudar)
+		return
 	_ao_mudar = JavaScriptBridge.create_callback(func(a: Array) -> void:
 		campo.text = str(a[0])
 		campo.text_changed.emit(campo.text))
 	_ao_enviar = JavaScriptBridge.create_callback(func(a: Array) -> void:
 		campo.text_submitted.emit(str(a[0])))
-	ponte().criar(_id, campo.text, campo.placeholder_text, campo.max_length, foco, _ao_mudar, _ao_enviar)
+	ponte().criar(_id, campo.text, campo.placeholder_text, campo.max_length, foco, campo.text_submitted.has_connections(), _ao_mudar, _ao_enviar)
+
+
+func definir(valor: String) -> void:
+	ponte().definir(_id, valor)
+
+
+func focar() -> void:
+	ponte().focar(_id)
+
+
+func inserir(texto: String) -> bool:
+	return ponte().inserir(_id, texto)
 
 
 func _process(_d: float) -> void:

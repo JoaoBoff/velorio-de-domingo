@@ -9,16 +9,23 @@ const CERVEJA := Color("f5b82e")
 const BRASA := Color("c8352b")
 const APAGADO := Color("a9c2b6")
 const ARQUIVO := "user://cartas.json"
+const PASTA_IMAGENS := "user://imagens/"
 const MAX_TEXTO := 140
+const MAX_IMAGENS := 60
 const FONTE_TITULO := preload("res://fontes/alfa.woff2")
 
 var rede: Rede
 var tela := "inicio"
 var estado := {}
 var selecao: Array[int] = []
+## Perguntas são textos. Respostas são {"texto", "imagem"}, onde imagem é o hash do arquivo ou "".
 var minhas := {"nome": "", "perguntas": [], "respostas": []}
 var aba := "respostas"
-var rascunho := ""
+var rascunho := {"respostas": "", "perguntas": ""}
+var rascunho_imagem := ""
+var rascunho_bytes := PackedByteArray()
+## A carta que está sendo alterada, ou null quando é uma carta nova.
+var editando: Variant = null
 var codigo_digitado := ""
 var conectado := false
 var retrato := false
@@ -28,6 +35,18 @@ var palco: MarginContainer
 var aviso: Label
 var rolagem: ScrollContainer
 var _aviso_ate := 0.0
+# Partes do editor que mudam sem recriar o campo de texto.
+var _ed_campo: LineEdit
+var _ed_abas: HBoxContainer
+var _ed_acoes: HBoxContainer
+var _ed_previa: VBoxContainer
+var _ed_lista: VBoxContainer
+# Imagens
+var _texturas := {}
+var _esperando := {}
+var _envios: Array[String] = []
+var _tentativas := {}
+var _enviando := false
 var _pendente := false
 
 
@@ -101,6 +120,7 @@ func _ao_receber(m: Dictionary) -> void:
 		"entrou":
 			rede.retomada = {"t": "voltar", "codigo": m.codigo, "token": m.token}
 			_guardar_sessao(JSON.stringify(rede.retomada))
+			_tentativas.clear()
 			_enviar_cartas()
 			if tela == "inicio":
 				tela = "sala"
@@ -113,6 +133,11 @@ func _ao_receber(m: Dictionary) -> void:
 			tela = "inicio"
 			_avisar("O jogo foi aberto em outra aba. Recarrega para voltar.")
 			_redesenhar()
+		"faltam":
+			for id in m.ids:
+				if not _envios.has(id):
+					_envios.append(id)
+			_enviar_imagem()
 		"erro":
 			_avisar(m.msg)
 		"estado":
@@ -132,6 +157,8 @@ func _voltar_ao_inicio() -> void:
 	rede.retomada = {}
 	_guardar_sessao("")
 	estado = {}
+	_envios.clear()
+	_texturas.clear()
 	tela = "inicio"
 	_redesenhar()
 
@@ -155,6 +182,10 @@ func _carregar() -> void:
 		for k in minhas:
 			if d.has(k) and typeof(d[k]) == typeof(minhas[k]):
 				minhas[k] = d[k]
+	minhas.perguntas = minhas.perguntas.filter(func(c: Variant) -> bool: return c is String)
+	# Versões antigas guardavam a resposta como texto puro.
+	minhas.respostas = minhas.respostas.filter(func(c: Variant) -> bool: return c is String or c is Dictionary).map(func(c: Variant) -> Dictionary:
+		return {"texto": c, "imagem": ""} if c is String else {"texto": str(c.get("texto", "")), "imagem": str(c.get("imagem", ""))})
 
 
 func _salvar() -> void:
@@ -162,6 +193,115 @@ func _salvar() -> void:
 	if f:
 		f.store_string(JSON.stringify(minhas))
 		f.close()
+
+
+# --- Imagens ----------------------------------------------------------------
+
+func _arquivo_imagem(id: String) -> String:
+	return PASTA_IMAGENS + id + ".jpg"
+
+
+func _apagar_imagens_soltas() -> void:
+	if not DirAccess.dir_exists_absolute(PASTA_IMAGENS):
+		return
+	for nome in DirAccess.get_files_at(PASTA_IMAGENS):
+		var id := nome.get_basename()
+		if not minhas.respostas.any(func(c: Dictionary) -> bool: return c.imagem == id):
+			DirAccess.remove_absolute(PASTA_IMAGENS + nome)
+
+
+## Manda ao servidor, uma por vez, as imagens que ele pediu.
+func _enviar_imagem() -> void:
+	if _enviando or _envios.is_empty() or estado.is_empty() and rede.retomada.is_empty():
+		return
+	var id: String = _envios.pop_front()
+	var bytes := FileAccess.get_file_as_bytes(_arquivo_imagem(id))
+	if bytes.is_empty():
+		_enviar_imagem()
+		return
+	_enviando = true
+	var h := HTTPRequest.new()
+	h.timeout = 20.0
+	add_child(h)
+	h.request_completed.connect(func(_r: int, status: int, _c: PackedStringArray, _b: PackedByteArray) -> void:
+		h.queue_free()
+		_enviando = false
+		# 409: o servidor não quer mais essa imagem. 403: a sala já é outra.
+		if not status in [204, 403, 409]:
+			_tentativas[id] = _tentativas.get(id, 0) + 1
+			if _tentativas[id] < 3:
+				_envios.append(id)
+				await get_tree().create_timer(1.0).timeout
+			else:
+				_avisar("Uma imagem tua não chegou ao servidor.")
+		_enviar_imagem())
+	var cab := ["Content-Type: image/jpeg", "X-Sala: " + str(rede.retomada.get("codigo", "")), "X-Token: " + str(rede.retomada.get("token", ""))]
+	if h.request_raw(rede.url_http() + "/imagens", cab, HTTPClient.METHOD_POST, bytes) != OK:
+		h.queue_free()
+		_enviando = false
+
+
+func _criar_textura(id: String, bytes: PackedByteArray) -> bool:
+	var img := Image.new()
+	if bytes.is_empty() or img.load_jpg_from_buffer(bytes) != OK:
+		return false
+	img.generate_mipmaps()
+	_texturas[id] = ImageTexture.create_from_image(img)
+	return true
+
+
+## Imagem na proporção original, na largura da carta e com altura limitada.
+func _imagem(id: String, altura_max: float) -> TextureRect:
+	var r := TextureRect.new()
+	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	r.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	r.mouse_filter = MOUSE_FILTER_IGNORE
+	r.size_flags_horizontal = SIZE_EXPAND_FILL
+	r.custom_minimum_size.y = minf(90, altura_max)
+	var ajustar := func() -> void:
+		if r.texture and r.size.x > 0:
+			r.custom_minimum_size.y = minf(altura_max, r.size.x * r.texture.get_height() / r.texture.get_width())
+	r.resized.connect(ajustar, CONNECT_DEFERRED)
+	r.set_meta("ajustar", ajustar)
+	if _texturas.has(id) or _criar_textura(id, FileAccess.get_file_as_bytes(_arquivo_imagem(id)) if FileAccess.file_exists(_arquivo_imagem(id)) else PackedByteArray()):
+		r.texture = _texturas[id]
+		return r
+	var l := _texto("Carregando imagem...", 14, Color(TINTA, 0.6))
+	l.set_anchors_preset(PRESET_FULL_RECT)
+	r.add_child(l)
+	_baixar_imagem(id, r)
+	return r
+
+
+func _baixar_imagem(id: String, r: TextureRect) -> void:
+	if _esperando.has(id):
+		_esperando[id].append(r)
+		return
+	_esperando[id] = [r]
+	var h := HTTPRequest.new()
+	h.timeout = 20.0
+	add_child(h)
+	h.request_completed.connect(func(_r: int, status: int, _c: PackedStringArray, corpo: PackedByteArray) -> void:
+		h.queue_free()
+		_imagem_chegou(id, status == 200 and _criar_textura(id, corpo)))
+	if h.request("%s/imagens/%s/%s.jpg" % [rede.url_http(), estado.get("codigo", ""), id]) != OK:
+		h.queue_free()
+		_imagem_chegou.call_deferred(id, false)
+
+
+func _imagem_chegou(id: String, ok: bool) -> void:
+	var quem: Array = _esperando.get(id, [])
+	_esperando.erase(id)
+	for r in quem:
+		if not is_instance_valid(r):
+			continue
+		if ok:
+			r.get_child(0).queue_free()
+			r.texture = _texturas[id]
+			r.get_meta("ajustar").call()
+		else:
+			r.get_child(0).text = "A imagem não carregou."
 
 
 # --- Peças de interface ---------------------------------------------------
@@ -285,17 +425,17 @@ func _carta_pergunta(t: String, tam := 23) -> PanelContainer:
 	return p
 
 
-func _carta_resposta(t: String, marca := "", acesa := false, acao := Callable()) -> Button:
+## Carta de resposta. Recebe mais de uma quando a pergunta tem várias lacunas.
+func _carta_resposta(cartas: Array, marca := "", acesa := false, acao := Callable(), altura_max := 260.0) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	p.mouse_filter = MOUSE_FILTER_PASS
+	p.custom_minimum_size = Vector2(0, 118)
+	p.size_flags_horizontal = SIZE_EXPAND_FILL
+	p.size_flags_vertical = SIZE_FILL
 	var b := Button.new()
-	b.text = t
-	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.focus_mode = FOCUS_NONE
-	b.clip_text = false
-	b.custom_minimum_size = Vector2(0, 118)
-	b.size_flags_horizontal = SIZE_EXPAND_FILL
-	b.size_flags_vertical = SIZE_FILL
-	b.add_theme_font_size_override("font_size", 14 if t.length() > 80 else 17)
+	b.mouse_filter = MOUSE_FILTER_PASS
 	for e in ["normal", "hover", "pressed", "disabled"]:
 		var s := _caixa(CERVEJA if acesa else PAPEL, 8, 14)
 		if e == "hover" and not acesa:
@@ -303,20 +443,48 @@ func _carta_resposta(t: String, marca := "", acesa := false, acao := Callable())
 		s.border_width_bottom = 5
 		s.border_color = s.bg_color.darkened(0.25)
 		b.add_theme_stylebox_override(e, s)
-	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_disabled_color"]:
-		b.add_theme_color_override(c, TINTA)
 	if acao.is_valid():
 		b.pressed.connect(acao)
 	else:
 		b.disabled = true
+	p.add_child(b)
+
+	var margem := MarginContainer.new()
+	margem.mouse_filter = MOUSE_FILTER_IGNORE
+	for lado in ["left", "right", "top", "bottom"]:
+		margem.add_theme_constant_override("margin_" + lado, 14)
+	var v := _coluna(8)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.mouse_filter = MOUSE_FILTER_IGNORE
+	margem.add_child(v)
+	for i in cartas.size():
+		var id: String = _imagem_de(cartas[i])
+		var t: String = cartas[i].texto
+		if id != "":
+			v.add_child(_imagem(id, altura_max))
+		if t != "":
+			v.add_child(_texto("+ " + t if i > 0 else t, 14 if t.length() > 80 else 17, TINTA))
+	p.add_child(margem)
 	if marca != "":
-		var n := _texto(marca, 20, BRASA, true)
+		var frente := Control.new()
+		frente.mouse_filter = MOUSE_FILTER_IGNORE
+		var n := _texto(marca, 20, PAPEL, true)
 		n.autowrap_mode = TextServer.AUTOWRAP_OFF
-		n.set_anchors_and_offsets_preset(PRESET_BOTTOM_RIGHT)
-		n.offset_left = -26
-		n.offset_top = -36
-		b.add_child(n)
-	return b
+		n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		n.add_theme_stylebox_override("normal", _caixa(BRASA, 8, 4))
+		n.set_anchors_and_offsets_preset(PRESET_TOP_RIGHT)
+		n.offset_left = -38
+		n.offset_top = 6
+		n.offset_right = -6
+		n.offset_bottom = 40
+		frente.add_child(n)
+		p.add_child(frente)
+	return p
+
+
+func _imagem_de(carta: Dictionary) -> String:
+	var id: Variant = carta.get("imagem")
+	return id if id is String else ""
 
 
 func _avisar(t: String) -> void:
@@ -548,7 +716,7 @@ func _tela_jogo(m: Control) -> void:
 			var id := int(c.id)
 			var pos := selecao.find(id)
 			var pode := not juiz and not ja_joguei
-			var k := _carta_resposta(c.texto, str(pos + 1) if pos >= 0 and n > 1 else "", pos >= 0, _marcar.bind(id) if pode else Callable())
+			var k := _carta_resposta([c], str(pos + 1) if pos >= 0 and n > 1 else "", pos >= 0, _marcar.bind(id) if pode else Callable())
 			if not pode:
 				k.modulate.a = 0.5
 			grade.add_child(k)
@@ -558,7 +726,7 @@ func _tela_jogo(m: Control) -> void:
 			var v := _coluna(4)
 			var venceu: bool = g.get("venceu", false)
 			var acesa := venceu or (juiz and selecao.has(i))
-			v.add_child(_carta_resposta("\n+ ".join(PackedStringArray(g.textos)), "", acesa, _marcar.bind(i) if juiz and fase == "julgando" else Callable()))
+			v.add_child(_carta_resposta(g.cartas, "", acesa, _marcar.bind(i) if juiz and fase == "julgando" else Callable()))
 			if g.has("autor"):
 				v.add_child(_texto(g.autor, 15, CERVEJA if venceu else APAGADO))
 			grade.add_child(v)
@@ -621,76 +789,274 @@ func _tela_editor(m: Control) -> void:
 	var b: VBoxContainer = cols[1]
 	a.size_flags_stretch_ratio = 0.9
 	a.add_child(_texto("Minhas cartas", 30 if retrato else 40, CERVEJA, true))
-	var abas := _linha(8)
-	for k in ["respostas", "perguntas"]:
-		var bt := _botao("%s (%d)" % [k.capitalize(), minhas[k].size()], func() -> void:
-			aba = k
-			_redesenhar(), aba == k)
-		bt.size_flags_horizontal = SIZE_EXPAND_FILL
-		abas.add_child(bt)
-	a.add_child(abas)
-	var perguntas := aba == "perguntas"
-	var c := _campo(rascunho, "Escreve a pergunta" if perguntas else "Escreve a resposta", MAX_TEXTO, func(t: String) -> void: rascunho = t, true)
-	c.text_submitted.connect(func(_t: String) -> void: _adicionar())
-	a.add_child(c)
-	var l := _linha(8)
-	if perguntas:
-		l.add_child(_botao("Pôr lacuna", func() -> void:
-			rascunho = (rascunho.strip_edges() + " ____").strip_edges().left(MAX_TEXTO)
-			_redesenhar(), false))
-	var add := _botao("Adicionar", _adicionar)
-	add.size_flags_horizontal = SIZE_EXPAND_FILL
-	l.add_child(add)
-	a.add_child(l)
-	var ajuda := "Ficam guardadas neste aparelho e entram no baralho de toda sala em que tu jogar."
-	if perguntas:
-		ajuda = "A lacuna ____ é onde a resposta entra. Dá para usar até 3. Sem lacuna, vira uma pergunta normal."
-	a.add_child(_texto(ajuda, 15, APAGADO))
+	_ed_abas = _linha(8)
+	a.add_child(_ed_abas)
+	var dica := "Escreve a pergunta" if aba == "perguntas" else "Escreve a resposta"
+	_ed_campo = _campo(rascunho[aba], dica, MAX_TEXTO, func(t: String) -> void:
+		rascunho[aba] = t
+		_editor_previa(), true)
+	_ed_campo.text_submitted.connect(func(_t: String) -> void: _guardar_carta())
+	a.add_child(_ed_campo)
+	_ed_acoes = _linha(8)
+	a.add_child(_ed_acoes)
+	_ed_previa = _coluna(6)
+	a.add_child(_ed_previa)
 	if not conectado and not OS.has_feature("web"):
 		a.add_child(_texto("Sem conexão com o servidor.", 15, APAGADO))
-
-	var lista := _coluna(8)
-	if minhas[aba].is_empty():
-		lista.add_child(_texto("Nenhuma ainda. Capricha na maldade.", 18, APAGADO))
-	for i in range(minhas[aba].size() - 1, -1, -1):
-		var texto: String = minhas[aba][i]
-		var linha := _linha(8)
-		var p := PanelContainer.new()
-		p.size_flags_horizontal = SIZE_EXPAND_FILL
-		p.add_theme_stylebox_override("panel", _caixa(TINTA if perguntas else PAPEL, 8, 12))
-		p.add_child(_texto(texto, 16, PAPEL if perguntas else TINTA))
-		linha.add_child(p)
-		linha.add_child(_botao("Apagar", _apagar.bind(aba, texto), false))
-		lista.add_child(linha)
-	rolagem = _rolar(lista)
+	_ed_lista = _coluna(8)
+	rolagem = _rolar(_ed_lista)
 	b.add_child(rolagem)
 	b.add_child(_botao("Pronto", func() -> void:
 		tela = "inicio" if estado.is_empty() else "sala"
 		_redesenhar()))
+	_editor_atualizar()
 
 
-func _adicionar() -> void:
-	var t := rascunho.strip_edges()
-	if t == "":
+func _esvaziar(c: Control) -> void:
+	for f in c.get_children():
+		c.remove_child(f)
+		f.queue_free()
+
+
+## Atualiza tudo em volta do campo de texto. O campo fica: recriá-lo fecharia o
+## teclado do celular e perderia o que foi digitado enquanto isso.
+func _editor_atualizar() -> void:
+	_esvaziar(_ed_abas)
+	for k in ["respostas", "perguntas"]:
+		var bt := _botao("%s (%d)" % [k.capitalize(), minhas[k].size()], _trocar_aba.bind(k), aba == k)
+		bt.size_flags_horizontal = SIZE_EXPAND_FILL
+		_ed_abas.add_child(bt)
+
+	_esvaziar(_ed_acoes)
+	if aba == "perguntas":
+		_ed_acoes.add_child(_botao("Pôr lacuna", _por_lacuna, false))
+	elif rascunho_imagem != "":
+		_ed_acoes.add_child(_botao("Tirar imagem", func() -> void:
+			_limpar_imagem()
+			_editor_atualizar(), false))
+	else:
+		var bi := _botao("Pôr imagem", func() -> void:
+			if not OS.has_feature("web"):
+				_avisar("Para pôr imagem, abre o jogo no navegador."), false)
+		if OS.has_feature("web"):
+			var w := CampoWeb.new()
+			w.ao_escolher = _imagem_escolhida
+			bi.add_child(w)
+		_ed_acoes.add_child(bi)
+	if editando != null:
+		_ed_acoes.add_child(_botao("Cancelar", func() -> void:
+			_limpar_rascunho()
+			_editor_atualizar(), false))
+	var ok := _botao("Adicionar" if editando == null else "Salvar", func() -> void:
+		_guardar_carta()
+		_focar_campo())
+	ok.size_flags_horizontal = SIZE_EXPAND_FILL
+	_ed_acoes.add_child(ok)
+
+	_editor_previa()
+	_esvaziar(_ed_lista)
+	if minhas[aba].is_empty():
+		_ed_lista.add_child(_texto("Nenhuma ainda. Capricha na maldade.", 18, APAGADO))
+	for i in range(minhas[aba].size() - 1, -1, -1):
+		_ed_lista.add_child(_linha_editor(minhas[aba][i]))
+
+
+func _editor_previa() -> void:
+	_esvaziar(_ed_previa)
+	var texto: String = rascunho[aba].strip_edges()
+	if texto == "" and (aba == "perguntas" or rascunho_imagem == ""):
+		var ajuda := "Ficam guardadas neste aparelho e entram no baralho de toda sala em que tu jogar. A carta pode ter texto, imagem ou os dois."
+		if aba == "perguntas":
+			ajuda = "A lacuna ____ é onde a resposta entra. Dá para usar até 3. Sem lacuna, vira uma pergunta normal."
+		_ed_previa.add_child(_texto(ajuda, 15, APAGADO))
 		return
-	if minhas[aba].has(t):
+	_ed_previa.add_child(_texto("Como vai ficar", 15, APAGADO))
+	if aba == "perguntas":
+		_ed_previa.add_child(_carta_pergunta(_normalizar(texto), 18))
+		return
+	var k := _carta_resposta([{"texto": texto, "imagem": rascunho_imagem}], "", false, Callable(), 110.0 if retrato else 180.0)
+	if not retrato:
+		k.custom_minimum_size.x = 230
+		k.size_flags_horizontal = SIZE_SHRINK_BEGIN
+	_ed_previa.add_child(k)
+
+
+func _linha_editor(carta: Variant) -> Control:
+	var pergunta := carta is String
+	var linha := _linha(8)
+	var p := PanelContainer.new()
+	p.size_flags_horizontal = SIZE_EXPAND_FILL
+	p.mouse_filter = MOUSE_FILTER_PASS
+	var s := _caixa(TINTA if pergunta else PAPEL, 8, 12)
+	if editando == carta:
+		s.set_border_width_all(3)
+		s.border_color = CERVEJA
+	p.add_theme_stylebox_override("panel", s)
+	var dentro := _linha(10)
+	if not pergunta and carta.imagem != "":
+		var img := _imagem(carta.imagem, 56)
+		img.custom_minimum_size.x = 56
+		img.size_flags_horizontal = SIZE_SHRINK_BEGIN
+		dentro.add_child(img)
+	var l := _texto(carta if pergunta else carta.texto, 16, PAPEL if pergunta else TINTA)
+	l.size_flags_horizontal = SIZE_EXPAND_FILL
+	dentro.add_child(l)
+	p.add_child(dentro)
+	linha.add_child(p)
+	for b in [_botao("Editar", _editar.bind(carta), false), _botao("Apagar", _apagar.bind(carta), false)]:
+		b.size_flags_vertical = SIZE_SHRINK_CENTER
+		b.mouse_filter = MOUSE_FILTER_PASS
+		b.add_theme_font_size_override("font_size", 16)
+		linha.add_child(b)
+	return linha
+
+
+func _trocar_aba(qual: String) -> void:
+	if editando != null:
+		_limpar_rascunho()
+	aba = qual
+	rolagem.scroll_vertical = 0
+	_redesenhar()
+
+
+func _campo_web() -> CampoWeb:
+	for f in _ed_campo.get_children():
+		if f is CampoWeb:
+			return f
+	return null
+
+
+func _definir_texto(t: String) -> void:
+	rascunho[aba] = t
+	_ed_campo.text = t
+	var w := _campo_web()
+	if w:
+		w.definir(t)
+
+
+func _focar_campo() -> void:
+	var w := _campo_web()
+	if w:
+		w.focar()
+	else:
+		_ed_campo.grab_focus()
+
+
+func _limpar_imagem() -> void:
+	rascunho_imagem = ""
+	rascunho_bytes = PackedByteArray()
+
+
+func _limpar_rascunho() -> void:
+	editando = null
+	_definir_texto("")
+	if aba == "respostas":
+		_limpar_imagem()
+
+
+func _imagem_escolhida(base64: String) -> void:
+	var bytes := Marshalls.base64_to_raw(base64) if base64 != "" else PackedByteArray()
+	var c := HashingContext.new()
+	c.start(HashingContext.HASH_SHA256)
+	if not bytes.is_empty():
+		c.update(bytes)
+	var id := c.finish().hex_encode()
+	if not _criar_textura(id, bytes):
+		_avisar("Não consegui abrir essa imagem.")
+		return
+	# A foto pode terminar de abrir depois que a pessoa já saiu do editor.
+	rascunho_imagem = id
+	rascunho_bytes = bytes
+	if tela == "editor" and aba == "respostas":
+		_editor_atualizar()
+		_focar_campo()
+
+
+func _normalizar(t: String) -> String:
+	return RegEx.create_from_string("_{2,}").sub(t, "____", true)
+
+
+func _por_lacuna() -> void:
+	if _normalizar(rascunho[aba]).count("____") >= 3:
+		_avisar("Dá para usar até 3 lacunas.")
+		return
+	var w := _campo_web()
+	if w:
+		if not w.inserir("____"):
+			_avisar("Não cabe mais uma lacuna.")
+	elif _ed_campo.text.length() + 6 <= MAX_TEXTO:
+		_ed_campo.insert_text_at_caret(" ____ ")
+		rascunho[aba] = _ed_campo.text
+		_editor_previa()
+	_focar_campo()
+
+
+func _guardar_carta() -> void:
+	var lista: Array = minhas[aba]
+	var t: String = rascunho[aba].strip_edges()
+	var nova: Variant = {"texto": t, "imagem": rascunho_imagem}
+	if aba == "perguntas":
+		t = _normalizar(t)
+		nova = t
+		if t.count("____") > 3:
+			_avisar("Dá para usar até 3 lacunas.")
+			return
+	if t == "" and (aba == "perguntas" or rascunho_imagem == ""):
+		_avisar("Escreve a pergunta primeiro." if aba == "perguntas" else "Escreve a resposta ou põe uma imagem.")
+		return
+	if lista.has(nova) and nova != editando:
 		_avisar("Essa carta já existe.")
 		return
-	if minhas[aba].size() >= 200:
+	if editando == null and lista.size() >= 200:
 		_avisar("Limite de 200 cartas de cada tipo.")
 		return
-	minhas[aba].append(t)
-	rascunho = ""
+	if aba == "respostas" and rascunho_imagem != "":
+		if lista.filter(func(c: Dictionary) -> bool: return c.imagem != "" and c != editando).size() >= MAX_IMAGENS:
+			_avisar("Limite de %d cartas com imagem." % MAX_IMAGENS)
+			return
+		if not rascunho_bytes.is_empty() and not _gravar_imagem():
+			_avisar("Não consegui guardar a imagem neste aparelho.")
+			return
+	var i := lista.find(editando) if editando != null else -1
+	if i >= 0:
+		lista[i] = nova
+	else:
+		lista.append(nova)
+		rolagem.scroll_vertical = 0
+	_limpar_rascunho()
 	_cartas_mudaram()
 
 
-func _apagar(qual: String, texto: String) -> void:
-	minhas[qual].erase(texto)
+func _gravar_imagem() -> bool:
+	DirAccess.make_dir_recursive_absolute(PASTA_IMAGENS)
+	var f := FileAccess.open(_arquivo_imagem(rascunho_imagem), FileAccess.WRITE)
+	if f == null:
+		return false
+	var ok := f.store_buffer(rascunho_bytes)
+	f.close()
+	return ok
+
+
+func _editar(carta: Variant) -> void:
+	editando = carta
+	_definir_texto(carta if carta is String else carta.texto)
+	if carta is Dictionary:
+		_limpar_imagem()
+		rascunho_imagem = carta.imagem
+	_editor_atualizar()
+	_focar_campo()
+
+
+func _apagar(carta: Variant) -> void:
+	if editando == carta:
+		_limpar_rascunho()
+	minhas[aba].erase(carta)
 	_cartas_mudaram()
 
 
 func _cartas_mudaram() -> void:
 	_salvar()
+	_apagar_imagens_soltas()
 	if not estado.is_empty():
 		_enviar_cartas()
-	_redesenhar()
+	_editor_atualizar()
