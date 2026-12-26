@@ -58,7 +58,19 @@ func _draw(destino: RID, rect: Rect2) -> void:
 
 
 func _pintar(destino: RID, forma: PackedVector2Array, c: Color) -> void:
-	RenderingServer.canvas_item_add_polygon(destino, forma, PackedColorArray([c]))
+	# Leque a partir do meio: a triangulação automática falha quando dois cantos se encostam.
+	var pontos := forma.duplicate()
+	var meio := Vector2.ZERO
+	for p in forma:
+		meio += p / forma.size()
+	pontos.append(meio)
+	var indices := PackedInt32Array()
+	for i in forma.size():
+		indices.append_array([i, (i + 1) % forma.size(), forma.size()])
+	var cores := PackedColorArray()
+	cores.resize(pontos.size())
+	cores.fill(c)
+	RenderingServer.canvas_item_add_triangle_array(destino, indices, pontos, cores)
 	if c.a >= 1.0:
 		_linha(destino, forma, c, 1.0)
 

@@ -1,4 +1,5 @@
 shader_type spatial;
+render_mode cull_disabled;
 // Material fosco de tudo que é liso na cena: bonecos, muro, banquinhos, vasos.
 #include "res://sombreadores/sol.gdshaderinc"
 uniform vec3 cor : source_color = vec3(1.0);

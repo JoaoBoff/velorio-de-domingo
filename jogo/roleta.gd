@@ -8,11 +8,11 @@ signal acabou
 const GIRO := 3.6
 const LEITURA := 3.2
 const VOLTAS := 5
-const TINTA := Color("1d1216")
-const PAPEL := Color("fbf1dc")
-const CERVEJA := Color("f5b82e")
-const CORES := [Color("c8352b"), Color("fbf1dc"), Color("1b4a3d")]
-const FONTE := preload("res://fontes/alfa.woff2")
+const TINTA := Color("1f1a20")
+const PAPEL := Color("fbfaf6")
+const CERVEJA := Color("ffc233")
+const CORES := [Color("c2402a"), Color("fbfaf6"), Color("285a86")]
+const FONTE := preload("res://fontes/sansita.woff2")
 
 var regras: Array
 var sorteada := 0
@@ -63,6 +63,8 @@ func _rotulo(t: String, tam: int, cor: Color) -> Label:
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.add_theme_font_size_override("font_size", tam)
 	l.add_theme_color_override("font_color", cor)
+	l.add_theme_color_override("font_outline_color", TINTA)
+	l.add_theme_constant_override("outline_size", 8)
 	_texto.add_child(l)
 	return l
 
@@ -107,12 +109,13 @@ func _arrumar() -> void:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.03, 0.12, 0.1, 0.975))
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.10, 0.07, 0.11, 0.88))
 	var c := _centro()
 	var r := _raio()
 	var n := regras.size()
 	var fatia := TAU / n
-	draw_circle(c, r + 9, CERVEJA, true, -1, true)
+	draw_circle(c + Vector2(3, 9), r + 11, Color(0.05, 0.03, 0.06, 0.45), true, -1, true)
+	draw_circle(c, r + 9, TINTA, true, -1, true)
 	for i in n:
 		# Com três cores, a última fatia pode encostar na primeira com a mesma cor.
 		var k := 1 if i == n - 1 and i % 3 == 0 else i % 3

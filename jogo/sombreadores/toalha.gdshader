@@ -2,7 +2,7 @@ shader_type spatial;
 render_mode cull_disabled;
 // Toalha de algodão azul com barrado de crochê. UV.x dá a volta na mesa, UV.y desce da borda à barra.
 #include "res://sombreadores/sol.gdshaderinc"
-uniform vec3 cor : source_color = vec3(0.16, 0.36, 0.55);
+uniform vec3 cor : source_color = vec3(0.20, 0.38, 0.54);
 varying vec3 mundo;
 
 void vertex() {
@@ -25,7 +25,7 @@ void fragment() {
 	if (furo < 0.17) discard;
 	if (length(vec2((fract(gomo * 2.0) - 0.5) * 0.45, (UV.y - 0.815) * 7.0)) < 0.09) discard;
 	ALBEDO = mix(c, vec3(0.93, 0.92, 0.88), renda);
-	if (!FRONT_FACING) { NORMAL = -NORMAL; ALBEDO *= 0.5; }
+	if (!FRONT_FACING) ALBEDO *= 0.5;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.1;
 	sol = sol_nas_folhas(mundo, TIME);

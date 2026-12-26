@@ -30,12 +30,12 @@ void fragment() {
 		if (dot(r - perto, r - perto) > 0.0001) borda = min(borda, dot(0.5 * (r + perto), normalize(r - perto)));
 	}
 	vec2 h = sorte(celula + 7.3);
-	vec3 caco = mix(vec3(0.42, 0.085, 0.045), vec3(0.56, 0.16, 0.08), h.y);
-	if (h.x > 0.90) caco = mix(vec3(0.72, 0.42, 0.10), vec3(0.80, 0.53, 0.18), h.y);
-	else if (h.x > 0.82) caco = vec3(0.055, 0.045, 0.05);
+	vec3 caco = mix(vec3(0.36, 0.115, 0.075), vec3(0.47, 0.180, 0.115), h.y);
+	if (h.x > 0.90) caco = mix(vec3(0.60, 0.40, 0.18), vec3(0.66, 0.47, 0.25), h.y);
+	else if (h.x > 0.82) caco = vec3(0.11, 0.075, 0.08);
 	float aa = fwidth(p.x) + fwidth(p.y);
 	float junta = smoothstep(0.045 - aa * 0.5, 0.075 + aa * 0.5, borda);
-	ALBEDO = mix(vec3(0.44, 0.36, 0.30), caco, mix(junta, 0.86, clamp(aa * 1.6 - 0.15, 0.0, 1.0)));
+	ALBEDO = mix(vec3(0.50, 0.40, 0.33), caco, mix(junta, 0.86, clamp(aa * 1.6 - 0.15, 0.0, 1.0)));
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.1;
 	sol = sol_nas_folhas(mundo, TIME);

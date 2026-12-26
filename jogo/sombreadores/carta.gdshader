@@ -29,7 +29,7 @@ void fragment() {
 		c = texture(face, recorte.xy + UV * recorte.zw).rgb;
 	} else {
 		float linha = step(abs(fract(UV.y * 8.0) - 0.5), 0.2) * step(0.12, UV.x) * step(UV.x, UV.y > 0.4 ? 0.6 : 0.86);
-		c = mix(vec3(0.93), vec3(0.12), linha * step(0.12, UV.y) * step(UV.y, 0.5));
+		c = mix(vec3(0.93), vec3(0.55), linha * step(0.12, UV.y) * step(UV.y, 0.5));
 	}
 	ALBEDO = c * (1.0 - 0.5 * apagado);
 	EMISSION = vec3(1.0, 0.72, 0.18) * c * brilho;
