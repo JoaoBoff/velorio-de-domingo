@@ -1,6 +1,6 @@
-"""Gera o boneco (jogo/modelos/*.obj) e a sombra das folhas (jogo/texturas/folhas.png).
+"""Gera o boneco e as pessoas da plateia (jogo/modelos/*.obj).
 
-    pip install numpy scikit-image pillow
+    pip install numpy scikit-image
     python3 arte/gerar.py
 
 O boneco é esculpido com formas simples que se fundem, como massinha. Ele olha para -Z,
@@ -9,7 +9,6 @@ com os pés em y = 0. Medidas em metros.
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
 from skimage import measure
 
 JOGO = Path(__file__).resolve().parent.parent / "jogo"
@@ -81,42 +80,25 @@ def esculpir(nome, forma, minimo, maximo, passo):
     print(nome, len(v), "vértices", len(f), "faces")
 
 
-def folhas(lado=512, escala=2):
-    """Galhos com folhas, em textura que se repete. Branco é sol, preto é sombra."""
-    sorte = np.random.default_rng(11)
-    t = lado * escala
-    img = Image.new("L", (t, t), 255)
-    d = ImageDraw.Draw(img)
-
-    def folha(x, y, ang, comp):
-        s = np.linspace(0, 1, 14)
-        larg = comp * .24 * np.sin(np.pi * s ** .8)
-        eixo = np.stack([s * comp, comp * .10 * np.sin(np.pi * s)], -1)
-        pts = np.concatenate([eixo + np.stack([0 * s, larg], -1), (eixo - np.stack([0 * s, larg], -1))[::-1]])
-        c, k = np.cos(ang), np.sin(ang)
-        pts = pts @ np.array([[c, k], [-k, c]]) + (x, y)
-        for ox in (-t, 0, t):
-            for oy in (-t, 0, t):
-                d.polygon([(a + ox, b + oy) for a, b in pts], fill=0)
-
-    for _ in range(9):
-        x, y = sorte.random(2) * t
-        ang = sorte.normal(.7, .5)
-        for i in range(sorte.integers(7, 12)):
-            comp = t * sorte.uniform(.075, .12)
-            folha(x, y, ang + sorte.normal(.95, .2) * (1 if i % 2 else -1), comp)
-            ang += sorte.normal(0, .1)
-            x += np.cos(ang) * t * .032
-            y += np.sin(ang) * t * .032
-    # Borra com as bordas emendadas.
-    grande = Image.new("L", (t * 3, t * 3))
-    for i in range(9):
-        grande.paste(img, (i % 3 * t, i // 3 * t))
-    grande = grande.filter(ImageFilter.GaussianBlur(t * .006)).crop((t, t, 2 * t, 2 * t))
-    grande.resize((lado, lado), Image.LANCZOS).save(JOGO / "texturas" / "folhas.png")
+def vulto(cabelo):
+    """Alguém da plateia, visto só como volume. Fica cortado na altura do banco."""
+    def forma(p):
+        d = elipsoide(p, (0, .16, 0), (.225, .30, .15))
+        d = fundir(d, elipsoide(p, (0, .34, 0), (.20, .10, .12)), .08)
+        d = fundir(d, elipsoide(p, (0, .60, -.01), (.115, .145, .125)), .06)
+        if cabelo == "coque":
+            d = fundir(d, elipsoide(p, (0, .76, .04), (.075, .065, .075)), .03)
+        elif cabelo == "chapeu":
+            d = fundir(d, elipsoide(p, (0, .665, -.01), (.205, .028, .205)), .02)
+            d = fundir(d, elipsoide(p, (0, .72, -.01), (.115, .085, .115)), .03)
+        elif cabelo == "cheio":
+            d = fundir(d, elipsoide(p, (0, .64, .03), (.18, .16, .165)), .05)
+        return np.maximum(d, -p[..., 1])
+    return forma
 
 
 if __name__ == "__main__":
     esculpir("corpo", corpo, (-.36, -.03, -.54), (.36, 1.24, .26), .021)
     esculpir("cabeca", cabeca, (-.19, -.03, -.21), (.19, .36, .19), .0165)
-    folhas()
+    for cabelo in ("liso", "coque", "chapeu", "cheio"):
+        esculpir(f"vulto_{cabelo}", vulto(cabelo), (-.33, -.06, -.33), (.33, .92, .33), .055)

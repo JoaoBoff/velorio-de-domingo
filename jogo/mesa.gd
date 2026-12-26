@@ -1,14 +1,17 @@
 class_name Mesa
 extends Node3D
-## O quintal em 3D: a mesa, os bonecos com as cartas na mão e as cartas jogadas.
+## O picadeiro em 3D: a plateia, a mesa, os bonecos com as cartas na mão e as cartas jogadas.
 ## Só mostra o estado; quem decide qualquer coisa é o main.gd e o servidor.
 
 const CORPO := preload("res://modelos/corpo.obj")
 const CABECA := preload("res://modelos/cabeca.obj")
-const FOLHAS := preload("res://texturas/folhas.png")
+const VULTOS := [preload("res://modelos/vulto_liso.obj"), preload("res://modelos/vulto_coque.obj"), preload("res://modelos/vulto_chapeu.obj"), preload("res://modelos/vulto_cheio.obj")]
 const BARRO := preload("res://sombreadores/barro.gdshader")
-const PISO := preload("res://sombreadores/piso.gdshader")
-const TOALHA := preload("res://sombreadores/toalha.gdshader")
+const PALCO := preload("res://sombreadores/palco.gdshader")
+const FELTRO := preload("res://sombreadores/feltro.gdshader")
+const MADEIRA := preload("res://sombreadores/madeira.gdshader")
+const PLATEIA := preload("res://sombreadores/plateia.gdshader")
+const LAMPADA := preload("res://sombreadores/lampada.gdshader")
 const CARTA := preload("res://sombreadores/carta.gdshader")
 
 const TAMPO := 0.74
@@ -34,7 +37,11 @@ var _de := []
 var _para := []
 var _passo := 1.0
 var _descida := 0.0
-var _toalha: MeshInstance3D
+var _tampo: MeshInstance3D
+var _aro: MeshInstance3D
+var _palco: ShaderMaterial
+var _gente: ShaderMaterial
+var _festa := 0.0
 var _petalas: CPUParticles3D
 var _letreiro: Node3D
 var _malha_carta: ArrayMesh
@@ -49,7 +56,7 @@ var _minhas_jogadas: Array[Node3D] = []
 var _reveladas: Array = []
 var _pergunta: Node3D
 var _monte: Node3D
-## Tudo que fica em cima da toalha. Some no editor, que usa só o pano de fundo.
+## Tudo que fica em cima da mesa. Some no editor, que usa só o feltro de fundo.
 var _objetos: Node3D
 var _rodada := -1
 var _texto_pergunta := ""
@@ -67,7 +74,7 @@ func _ready() -> void:
 	_atlas.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(_atlas)
 	_montar_luz()
-	_montar_quintal()
+	_montar_circo()
 	camera = Camera3D.new()
 	camera.near = 0.1
 	camera.far = 30.0
@@ -80,7 +87,6 @@ func _ready() -> void:
 func _material(sombreador: Shader, valores := {}) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = sombreador
-	m.set_shader_parameter("folhas", FOLHAS)
 	for k in valores:
 		m.set_shader_parameter(k, valores[k])
 	return m
@@ -102,19 +108,19 @@ func _peca(malha: Mesh, material: Material, onde := Vector3.ZERO, pai: Node = se
 func _montar_luz() -> void:
 	var a := Environment.new()
 	a.background_mode = Environment.BG_COLOR
-	a.background_color = Color("cfe3e6")
+	a.background_color = Color("1d0f17")
 	a.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	a.ambient_light_color = Color("a9b4d6")
-	a.ambient_light_energy = 0.5
+	a.ambient_light_color = Color("a58fb8")
+	a.ambient_light_energy = 0.42
 	a.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	var w := WorldEnvironment.new()
 	w.environment = a
 	add_child(w)
 	var s := DirectionalLight3D.new()
 	add_child(s)
-	s.look_at_from_position(Vector3(-0.46, 0.80, 0.38), Vector3.ZERO)
-	s.light_color = Color("ffe9c4")
-	s.light_energy = 0.72
+	s.look_at_from_position(Vector3(-0.42, 1.0, 0.34), Vector3.ZERO)
+	s.light_color = Color("ffe3b8")
+	s.light_energy = 0.78
 	s.shadow_enabled = true
 	s.shadow_blur = 1.6
 	s.shadow_bias = 0.03
@@ -123,24 +129,30 @@ func _montar_luz() -> void:
 	s.directional_shadow_max_distance = 9.0
 
 
-func _montar_quintal() -> void:
-	var chao := PlaneMesh.new()
-	chao.size = Vector2(16, 12)
-	_peca(chao, _material(PISO), Vector3(0, 0, 1))
-	_caixa(Vector3(16, 5.0, 0.2), "7fa892", Vector3(0, 2.5, -2.75))
-	_caixa(Vector3(16, 0.42, 0.24), "e9e3d3", Vector3(0, 0.21, -2.73))
-	for v in [[-2.55, -2.25, 1.0, "d8a32e"], [2.6, -2.2, 1.15, "c9452e"], [-3.3, -2.15, 0.7, "e9e3d3"], [3.45, -2.1, 0.8, "3f6f96"]]:
-		_vaso(Vector3(v[0], 0, v[1]), v[2], v[3])
+func _montar_circo() -> void:
+	# Tablado, com a mureta pintada em volta.
+	_palco = _material(PALCO)
+	var tablado := CylinderMesh.new()
+	tablado.top_radius = 2.75
+	tablado.bottom_radius = 2.75
+	tablado.height = 0.3
+	tablado.radial_segments = 96
+	_peca(tablado, _palco, Vector3(0, -0.15, 0))
+	var fundo := {"cor": Color("7a2430"), "cor_listra": Color("d9c3a0")}
+	_fora(_torno([[2.76, 0.0], [2.76, 0.17], [2.80, 0.20], [2.98, 0.20], [3.02, 0.17], [3.02, -0.3]], 96), fundo.merged({"listras": 40.0}))
+	_fora(_torno([[2.9, -0.3], [9.5, -0.3]], 48), {"cor": Color("6b4630")})
+	# Lona: parede e teto listrados.
+	_fora(_torno([[9.2, -0.3], [9.0, 2.7], [8.8, 3.1], [5.2, 4.6], [2.2, 6.3], [0.3, 8.0]], 96), fundo.merged({"listras": 26.0}))
+	_arquibancada()
+	_lampadas()
+
 	_letreiro = Node3D.new()
 	_letreiro.position = Vector3(0, 2.2, -2.64)
 	add_child(_letreiro)
 
-	_toalha = _peca(null, _material(TOALHA))
-	var pe := CylinderMesh.new()
-	pe.top_radius = 0.09
-	pe.bottom_radius = 0.09
-	pe.height = 0.7
-	_peca(pe, _barro("5b4334"), Vector3(0, 0.35, 0))
+	_tampo = _peca(null, _material(FELTRO))
+	_aro = _peca(null, _material(MADEIRA))
+	_peca(_torno([[0.0, 0.66], [0.30, 0.66], [0.30, 0.62], [0.12, 0.58], [0.085, 0.52], [0.13, 0.46], [0.175, 0.36], [0.15, 0.26], [0.09, 0.21], [0.13, 0.18], [0.14, 0.15], [0.42, 0.09], [0.46, 0.05], [0.46, 0.0]], 32), _material(MADEIRA))
 
 	_objetos = Node3D.new()
 	add_child(_objetos)
@@ -174,60 +186,104 @@ func _montar_quintal() -> void:
 	_objetos.add_child(_petalas)
 
 
-func _caixa(tamanho: Vector3, cor: String, onde: Vector3) -> void:
-	var b := BoxMesh.new()
-	b.size = tamanho
-	_peca(b, _barro(cor), onde)
-
-
-## Gira um perfil [raio, altura] em volta do eixo Y.
-func _torno(perfil: Array, lados := 20) -> ArrayMesh:
+## Gira um perfil [raio, altura] em volta do eixo Y. Com menos de uma volta, o vão fica do lado da câmera.
+func _torno(perfil: Array, lados := 20, volta := TAU) -> ArrayMesh:
 	var s := SurfaceTool.new()
 	s.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for p in perfil:
-		for i in lados:
-			var a := TAU * i / lados
-			s.add_vertex(Vector3(cos(a) * p[0], p[1], sin(a) * p[0]))
+	var ao_longo := 0.0
+	for j in perfil.size():
+		if j > 0:
+			ao_longo += Vector2(perfil[j][0], perfil[j][1]).distance_to(Vector2(perfil[j - 1][0], perfil[j - 1][1]))
+		for i in lados + 1:
+			var a := -PI / 2 + volta * (float(i % lados if volta == TAU else i) / lados - 0.5)
+			s.set_uv(Vector2(absf(float(i) / lados - 0.5) * 1.6, ao_longo))
+			s.add_vertex(Vector3(cos(a) * perfil[j][0], perfil[j][1], sin(a) * perfil[j][0]))
 	for j in perfil.size() - 1:
 		for i in lados:
-			var a := j * lados + i
-			var b := j * lados + (i + 1) % lados
-			for k in [a, a + lados, b, b, a + lados, b + lados]:
+			var a := j * (lados + 1) + i
+			var b := a + lados + 1
+			for k in [a, b, a + 1, a + 1, b, b + 1]:
 				s.add_index(k)
 	s.generate_normals()
 	return s.commit()
 
 
-## Espada-de-são-jorge numa lata.
-func _vaso(onde: Vector3, escala: float, cor: String) -> void:
-	var v := Node3D.new()
-	v.position = onde
-	v.scale = Vector3.ONE * escala
-	add_child(v)
-	_peca(_torno([[0.0, 0.0], [0.17, 0.0], [0.18, 0.02], [0.21, 0.36], [0.225, 0.38], [0.2, 0.39], [0.19, 0.33], [0.0, 0.33]]), _barro(cor), Vector3.ZERO, v)
+## Peça que só recebe a luz que vaza do palco.
+func _fora(malha: Mesh, valores: Dictionary) -> MeshInstance3D:
+	var p := _peca(malha, _material(PLATEIA, valores))
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return p
+
+
+## Degraus em arco e gente sentada neles. São só vultos, de quatro moldes.
+func _arquibancada() -> void:
+	const FILAS := 6
+	const ARCO := deg_to_rad(236.0)
+	_gente = _material(PLATEIA, {"cor": Color("8d5458"), "gente": 1.0})
+	var lugares := [[], [], [], []]
 	var sorte := RandomNumberGenerator.new()
-	sorte.seed = hash(onde)
-	var s := SurfaceTool.new()
-	s.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for f in 13:
-		var giro := Basis(Vector3.UP, sorte.randf() * TAU)
-		var alto := sorte.randf_range(0.55, 1.15)
-		var abre := sorte.randf_range(0.03, 0.26)
-		var larg := sorte.randf_range(0.035, 0.05)
-		var pe := giro * Vector3(0, 0.3, sorte.randf_range(0.02, 0.11))
-		var antes := []
-		for i in 8:
-			var t := i / 7.0
-			var meio := pe + giro * Vector3(sin(t * 5.0 + f) * 0.02, t * alto, t * t * abre)
-			var l := larg * (0.7 + 0.6 * t) * sqrt(1.0 - pow(t, 4.0))
-			var agora := [meio - giro.x * l + giro.z * 0.012, meio, meio + giro.x * l + giro.z * 0.012]
-			if i > 0:
-				for k in 2:
-					for p in [antes[k], agora[k], antes[k + 1], antes[k + 1], agora[k], agora[k + 1]]:
-						s.add_vertex(p)
-			antes = agora
-	s.generate_normals()
-	_peca(s.commit(), _barro("4d7a45"), Vector3.ZERO, v)
+	sorte.seed = 7
+	for f in FILAS:
+		var r := 3.65 + f * 0.62
+		var y := -0.02 + f * 0.30
+		_fora(_torno([[r - 0.30, y - 0.34], [r - 0.30, y - 0.01], [r - 0.28, y], [r + 0.34, y]], 64, ARCO), {"cor": Color("5a2a30")})
+		var n := int(r * ARCO / 0.50)
+		for i in n:
+			if sorte.randf() < 0.07:
+				continue
+			var a := -PI / 2 + ARCO * ((i + 0.5 + sorte.randf_range(-0.16, 0.16) + 0.5 * (f % 2)) / (n + 0.5) - 0.5)
+			var onde := Vector3(cos(a) * r, y - sorte.randf_range(0.0, 0.07), sin(a) * r)
+			var base := Basis.looking_at(Vector3(-onde.x, 0, -onde.z)).rotated(Vector3.UP, sorte.randf_range(-0.3, 0.3))
+			lugares[sorte.randi() % 4].append(Transform3D(base.scaled(Vector3.ONE * sorte.randf_range(0.88, 1.08)), onde))
+	for v in 4:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = VULTOS[v]
+		mm.instance_count = lugares[v].size()
+		for i in lugares[v].size():
+			mm.set_instance_transform(i, lugares[v][i])
+			mm.set_instance_custom_data(i, Color(sorte.randf(), sorte.randf(), sorte.randf(), 0))
+		_multidao(mm, _gente)
+
+
+func _multidao(mm: MultiMesh, material: Material, pai: Node = self) -> void:
+	var m := MultiMeshInstance3D.new()
+	m.multimesh = mm
+	m.material_override = material
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pai.add_child(m)
+
+
+## Varais de lâmpadas que descem do mastro até a parede da lona.
+func _lampadas() -> void:
+	var pontos := []
+	for v in 9:
+		var a := -PI / 2 + deg_to_rad(230.0) * (v / 8.0 - 0.5)
+		var alto := Vector3(cos(a) * 0.7, 4.9, sin(a) * 0.7)
+		var baixo := Vector3(cos(a) * 7.6, 3.2, sin(a) * 7.6)
+		var fio := SurfaceTool.new()
+		fio.begin(Mesh.PRIMITIVE_LINE_STRIP)
+		for i in 25:
+			var t := i / 24.0
+			var p := alto.lerp(baixo, t) - Vector3(0, sin(t * PI) * 0.85, 0)
+			fio.add_vertex(p)
+			if i % 2 == 1:
+				pontos.append(p - Vector3(0, 0.05, 0))
+		_fora(fio.commit(), {"cor": Color("2a1218")})
+	_acender(pontos, 0.42)
+
+
+func _acender(pontos: Array, tamanho: float, pai: Node = self) -> void:
+	var q := QuadMesh.new()
+	q.size = Vector2.ONE * tamanho
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = q
+	mm.instance_count = pontos.size()
+	for i in pontos.size():
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, pontos[i]))
+	_multidao(mm, _material(LAMPADA), pai)
 
 
 func _vela() -> void:
@@ -260,22 +316,21 @@ func _petala() -> ArrayMesh:
 	return s.commit()
 
 
-## Tampo e saia numa malha só. As dobras nascem na borda e abrem até a barra.
-func _malha_toalha() -> ArrayMesh:
-	const VOLTA := 144
+## Anéis em volta da mesa oval. Cada anel é [escala, para fora, altura].
+func _oval(aneis: Array, em_metros: bool) -> ArrayMesh:
+	const VOLTA := 96
 	var s := SurfaceTool.new()
 	s.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var aneis := [[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.97, 0.0, 0.0], [0.992, 0.006, 0.0], [1.0, 0.02, 0.02], [1.0, 0.09, 0.2], [1.0, 0.18, 0.45], [1.0, 0.27, 0.72], [1.0, 0.36, 1.0]]
-	for a in aneis:
+	var ao_longo := 0.0
+	for j in aneis.size():
+		var a: Array = aneis[j]
+		if j > 0:
+			ao_longo += Vector2(a[1], a[2]).distance_to(Vector2(aneis[j - 1][1], aneis[j - 1][2]))
 		for i in VOLTA + 1:
-			var g := TAU * i / VOLTA
-			var dobra := 0.5 * sin(g * 17.0 + 0.8 * sin(g * 3.0)) + 0.5 * sin(g * 10.0 + 1.7)
-			var fora: float = a[2] * (0.045 + 0.042 * dobra)
-			var raio: Vector2 = _raio * a[0] + Vector2.ONE * fora
-			var p := Vector3(sin(g) * raio.x, TAMPO - a[1], cos(g) * raio.y)
-			s.set_uv(Vector2(float(i) / VOLTA, a[2]))
-			s.set_uv2(Vector2(p.x, p.z) if a[2] == 0.0 else Vector2(sin(g) * _raio.x, cos(g) * _raio.y) * (1.0 + a[1]))
-			s.set_smooth_group(0)
+			# O último ponto repete o primeiro exato, senão aparece uma emenda.
+			var g := TAU * (i % VOLTA) / VOLTA
+			var p := Vector3(sin(g) * (_raio.x * a[0] + a[1]), a[2], cos(g) * (_raio.y * a[0] + a[1]))
+			s.set_uv(Vector2(p.x, p.z) if em_metros else Vector2(ao_longo, (PI - absf(TAU * i / VOLTA - PI)) * 1.1))
 			s.add_vertex(p)
 	for j in aneis.size() - 1:
 		for i in VOLTA:
@@ -320,22 +375,54 @@ func _nova_carta(frente: Material = null) -> MeshInstance3D:
 	return c
 
 
-## O nome do jogo pintado no muro.
-func _pintar_letreiro(tamanho: float, onde: Vector3) -> void:
-	var linhas := ["Velório", "de Domingo"]
+## O nome do jogo numa placa de madeira pendurada, com lâmpadas em volta.
+func _pendurar_letreiro(tamanho: float, onde: Vector3) -> void:
 	for f in _letreiro.get_children():
 		f.queue_free()
 	_letreiro.position = onde
+	var meia := Vector2(3.36, 1.16) * tamanho
+	var borda := []
+	for i in 72:
+		var a := TAU * i / 72
+		var c := Vector2(cos(a), sin(a))
+		# Retângulo de cantos bem macios, com o topo mais arqueado.
+		var p := Vector2(signf(c.x) * pow(absf(c.x), 0.52), signf(c.y) * pow(absf(c.y), 0.52)) * meia
+		p.y += (1.0 - pow(p.x / meia.x, 2.0)) * tamanho * (0.22 if p.y > 0 else -0.08)
+		borda.append(p)
+	for camada in 2:
+		var s := SurfaceTool.new()
+		s.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var folga := 1.0 if camada == 0 else 0.955
+		for i in borda.size():
+			for p in [Vector2.ZERO, borda[(i + 1) % borda.size()], borda[i]]:
+				s.set_normal(Vector3.BACK)
+				s.add_vertex(Vector3(p.x * folga, p.y * folga, 0))
+		_peca(s.commit(), _barro("d39a3a" if camada == 0 else "6e1f2b"), Vector3(0, 0, camada * 0.012), _letreiro)
+	for lado in [-1, 1]:
+		var corda := CylinderMesh.new()
+		corda.top_radius = 0.012
+		corda.bottom_radius = 0.012
+		corda.height = 3.0
+		_peca(corda, _barro("c9a878"), Vector3(lado * meia.x * 0.62, meia.y + 1.55, -0.02), _letreiro)
+	var linhas := ["Velório", "de Domingo"]
 	for i in linhas.size():
 		var t := TextMesh.new()
 		t.text = linhas[i]
 		t.font = fonte_letreiro
 		t.font_size = 96
 		t.pixel_size = tamanho / 96.0
-		t.depth = 0.004
+		t.depth = 0.02
 		t.curve_step = 1.5
-		var p := _peca(t, _barro("fbf8ef"), Vector3(0, -i * tamanho * 0.92, 0), _letreiro)
+		_peca(t, _barro("fff3da"), Vector3(0, (0.48 - i * 0.90) * tamanho, 0.03), _letreiro)
+	for p in _letreiro.get_children():
 		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if p.material_override:
+			# A placa está longe do facho, mas tem luz própria.
+			p.material_override.set_shader_parameter("aceso", 0.62)
+	var luzes := []
+	for i in range(0, 72, 2):
+		luzes.append(Vector3(borda[i].x * 0.978, borda[i].y * 0.978, 0.05))
+	_acender(luzes, 0.30 * tamanho, _letreiro)
 
 
 # --- Câmera ---------------------------------------------------------------
@@ -343,14 +430,18 @@ func _pintar_letreiro(tamanho: float, onde: Vector3) -> void:
 func ajustar(retrato: bool) -> void:
 	_retrato = retrato
 	_raio = Vector2(0.92, 1.02) if retrato else Vector2(1.35, 0.92)
-	_toalha.mesh = _malha_toalha()
-	_pintar_letreiro(0.56 if retrato else 0.66, Vector3(0, 2.6 if retrato else 2.55, -2.64))
+	_tampo.mesh = _oval([[0.0, 0.0, TAMPO], [0.5, 0.0, TAMPO], [1.0, -0.05, TAMPO]], true)
+	# Aro arredondado, um friso embaixo e a saia recuada.
+	_aro.mesh = _oval([[1.0, -0.062, TAMPO - 0.01], [1.0, -0.058, TAMPO + 0.012], [1.0, -0.045, TAMPO + 0.020], [1.0, 0.0, TAMPO + 0.022], [1.0, 0.028, TAMPO + 0.014], [1.0, 0.040, TAMPO - 0.006], [1.0, 0.030, TAMPO - 0.028], [1.0, 0.004, TAMPO - 0.038], [1.0, 0.010, TAMPO - 0.052], [1.0, -0.004, TAMPO - 0.066], [1.0, -0.03, TAMPO - 0.07], [1.0, -0.045, TAMPO - 0.13], [0.3, 0.0, TAMPO - 0.13]], false)
+	_tampo.material_override.set_shader_parameter("mesa", _raio)
+	_palco.set_shader_parameter("mesa", _raio)
+	_pendurar_letreiro(0.50 if retrato else 0.58, Vector3(0, 2.5, -2.3))
 	camera.keep_aspect = Camera3D.KEEP_WIDTH if retrato else Camera3D.KEEP_HEIGHT
 	if retrato:
 		_vistas = {
 			"inicio": [Vector3(0, 1.75, 4.1), Vector3(0, 1.1, 0), 38.0, Vector2(0, -0.62)],
 			"sala": [Vector3(0, 2.5, 3.6), Vector3(0, 0.8, 0), 39.0, Vector2(0, -0.75)],
-			"jogo": [Vector3(0, 2.75, 3.1), Vector3(0, 0.8, 0), 41.0, Vector2(0, -0.32)],
+			"jogo": [Vector3(0, 2.75, 3.1), Vector3(0, 0.8, 0), 41.0, Vector2(0, -0.17)],
 			"editor": [Vector3(0, 2.3, 0.5), Vector3(0, 0.74, 0.1), 38.0, Vector2.ZERO],
 		}
 	else:
@@ -386,6 +477,8 @@ func olhar(vista: String) -> void:
 	_de = _agora() if _vista != "" else _vistas[vista]
 	_vista = vista
 	_objetos.visible = vista != "editor"
+	for id in _pessoas:
+		_pessoas[id].no.visible = _objetos.visible
 	_letreiro.visible = vista == "inicio" or vista == "sala" and not _retrato
 	_para = _vistas[vista]
 	_passo = 0.0
@@ -411,9 +504,11 @@ func _process(delta: float) -> void:
 	camera.h_offset = v[3].x
 	# No celular com a mesa cheia, a cena desce para as plaquinhas caberem.
 	var cheia := _retrato and _vista == "jogo" and _pessoas.size() > 6
-	_descida = lerpf(_descida, 0.34 if cheia else 0.0, 1.0 - exp(-3.0 * delta))
+	_descida = lerpf(_descida, 0.19 if cheia else 0.0, 1.0 - exp(-3.0 * delta))
 	camera.v_offset = v[3].y + _descida
 	_objetos.get_node("Vela/Fogo").scale = Vector3(1.0, 1.0 + 0.12 * sin(_tempo * 9.0) + 0.08 * sin(_tempo * 13.7), 1.0)
+	_festa = maxf(0.0, _festa - delta / 3.0)
+	_gente.set_shader_parameter("festa", smoothstep(0.0, 0.5, _festa))
 	for id in _pessoas:
 		_animar(_pessoas[id], float(hash(id) % 97), delta)
 
@@ -448,8 +543,10 @@ func _assento(angulo: float) -> Transform3D:
 func _nova_pessoa(id: Variant, angulo: float) -> Dictionary:
 	var no := Node3D.new()
 	no.transform = _assento(angulo)
+	no.visible = _objetos.visible
 	add_child(no)
 	var branco := _barro("f4f2ee")
+	branco.set_shader_parameter("contraluz", 1.0)
 	# Todos saem do mesmo molde, com alturas e larguras um pouco diferentes.
 	var h := hash(str(id) + "boneco")
 	var medida := Vector3(0.93 + 0.17 * ((h % 100) / 100.0), 0.95 + 0.09 * ((h / 100 % 100) / 100.0), 1.0)
@@ -458,7 +555,7 @@ func _nova_pessoa(id: Variant, angulo: float) -> Dictionary:
 	no.add_child(molde)
 	var corpo := _peca(CORPO, branco, Vector3.ZERO, molde)
 	var cabeca := _peca(CABECA, branco, Vector3(0, 1.09, -0.01), molde)
-	_peca(_torno([[0.0, 0.0], [0.15, 0.0], [0.15, 0.03], [0.12, 0.05], [0.13, 0.40], [0.18, 0.42], [0.18, 0.46], [0.0, 0.46]]), _barro("8a5a3a"), Vector3.ZERO, no)
+	_peca(_torno([[0.0, 0.0], [0.15, 0.0], [0.15, 0.03], [0.12, 0.05], [0.13, 0.40], [0.18, 0.42], [0.18, 0.46], [0.0, 0.46]]), _material(MADEIRA), Vector3.ZERO, no)
 	var mao := Node3D.new()
 	mao.position = Vector3(0, 1.02, -0.395)
 	mao.rotation.x = -0.28
@@ -691,6 +788,7 @@ func _olhares(e: Dictionary) -> void:
 	if not acabou or _mostrou == marca:
 		return
 	_mostrou = marca
+	_festa = 1.0 if e.fase == "resultado" else 2.5
 	for v in vencedores:
 		var onde := Vector3(0, 1.5, _raio.y * 0.5)
 		if _pessoas.has(v):
