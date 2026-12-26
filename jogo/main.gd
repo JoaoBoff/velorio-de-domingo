@@ -406,6 +406,9 @@ func _rolar(filho: Control) -> ScrollContainer:
 	s.size_flags_vertical = SIZE_EXPAND_FILL
 	s.size_flags_horizontal = SIZE_EXPAND_FILL
 	s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	# Espaço fixo para a barra: se ela mudasse a largura das cartas, a altura das imagens
+	# mudaria junto, a barra sumiria, e o layout ficaria nesse vaivém até travar.
+	s.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
 	filho.size_flags_horizontal = SIZE_EXPAND_FILL
 	s.add_child(filho)
 	return s
