@@ -182,6 +182,8 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
       case 'config': sala.configurar(id, m); break;
       case 'iniciar': sala.iniciar(id); break;
       case 'jogar': sala.jogar(id, m.ids); break;
+      case 'passar': sala.passar(id, m.id); break;
+      case 'votar': sala.votar(id, m.indice); break;
       case 'escolher': sala.escolher(id, m.indice); break;
       case 'proxima': sala.proxima(id); break;
       case 'pular': sala.pular(id); break;
