@@ -678,13 +678,15 @@ func _faixa_subiu(carta: Dictionary) -> Control:
 	s.content_margin_left = 14
 	s.content_margin_right = 14
 	p.add_theme_stylebox_override("panel", s)
-	var t: String = carta.texto.replace("____", "______")
-	if t == "":
-		t = "a carta de imagem"
-	elif t.length() > 48:
-		t = t.left(46).strip_edges() + "..."
-	var tipo := "Pergunta" if carta.get("pergunta", false) else "Carta"
-	p.add_child(_texto("%s virou %s: %s" % [tipo, nivel[0].to_lower(), t], 15 if retrato else 17))
+	var frase := "Esta pergunta virou %s" % nivel[0].to_lower()
+	if not carta.get("pergunta", false):
+		# No celular, o aviso precisa caber numa linha para não cobrir as plaquinhas.
+		var limite := 22 if retrato else 48
+		var t: String = carta.texto if carta.texto != "" else "carta de imagem"
+		if t.length() > limite:
+			t = t.left(limite - 2).strip_edges() + "..."
+		frase = "Carta virou %s: %s" % [nivel[0].to_lower(), t]
+	p.add_child(_texto(frase, 15 if retrato else 17))
 	return p
 
 
