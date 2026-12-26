@@ -630,7 +630,7 @@ func mostrar(e: Dictionary) -> void:
 		_rodada = int(e.rodada)
 		_texto_pergunta = e.pergunta
 		_limpar_rodada()
-		_virar_pergunta(e.pergunta)
+		_virar_pergunta({"texto": e.pergunta, "nivel": int(e.nivelPergunta)})
 		if e.regra == "maos":
 			_passar(5)
 	if _fase == "passando" and e.fase == "jogando":
@@ -696,8 +696,8 @@ func _recolher(cartas: Array) -> void:
 		t.tween_callback(c.queue_free)
 
 
-func _virar_pergunta(texto: String) -> void:
-	_por_face(0, texto, true)
+func _virar_pergunta(dados: Dictionary) -> void:
+	_por_face(0, dados, true)
 	_pergunta = _nova_carta(_frente(0))
 	_pergunta.scale = Vector3.ONE * 1.35
 	_objetos.add_child(_pergunta)

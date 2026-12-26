@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { WebSocket } from 'ws';
 import { Sala, REGRAS, MAO } from '../jogo.js';
 import { criarServidor } from '../server.js';
+import { Fama } from '../fama.js';
 
 const baralho = JSON.parse(fs.readFileSync(new URL('../baralho.json', import.meta.url)));
 // Sem regra informada, as rodadas são normais: a roleta tem os testes dela.
@@ -345,4 +348,70 @@ test('pela rede: enviar e baixar imagem', async () => {
   assert.equal(r.headers.get('content-type'), 'image/jpeg');
   assert.deepEqual(Buffer.from(await r.arrayBuffer()), jpeg(512));
   srv.encerrar();
+});
+
+// Uma rodada disputada por três cartas, em que a primeira ganha ou perde.
+const rodada = (f, carta, venceu, pergunta = 'P?', disputada = true) =>
+  f.registrar(pergunta, [{ cartas: [{ texto: carta }], venceu }, { cartas: [{ texto: 'x' + Math.random() }], venceu: !venceu }, { cartas: [{ texto: 'y' + Math.random() }], venceu: false }], disputada);
+
+test('fama: resposta que sempre vence vira lendária e desce se começar a perder', () => {
+  const f = new Fama();
+  const niveis = [1, 2, 3].map(() => { rodada(f, 'A', true); return f.nivelResposta({ texto: 'A' }); });
+  assert.deepEqual(niveis, [0, 1, 3]);
+  rodada(f, 'A', false);
+  assert.equal(f.nivelResposta({ texto: 'A' }), 2);
+  for (let i = 0; i < 6; i++) rodada(f, 'A', false);
+  assert.equal(f.nivelResposta({ texto: 'A' }), 0);
+  assert.equal(f.nivelResposta({ texto: 'A', imagem: 'a'.repeat(64) }), 0, 'com imagem é outra carta');
+});
+
+test('fama: ganhar na média da sorte, no sorteio ou sem adversário não dá nível', () => {
+  const f = new Fama();
+  for (let i = 0; i < 30; i++) rodada(f, 'A', i % 3 === 0);
+  assert.equal(f.nivelResposta({ texto: 'A' }), 0);
+  for (let i = 0; i < 5; i++) {
+    rodada(f, 'B', true, 'P?', false);
+    f.registrar('P?', [{ cartas: [{ texto: 'C' }], venceu: true }], true);
+  }
+  assert.equal(f.nivelResposta({ texto: 'B' }) + f.nivelResposta({ texto: 'C' }), 0);
+});
+
+test('fama: pergunta em que sempre sai lendária também vira lendária', () => {
+  const f = new Fama();
+  for (let i = 0; i < 3; i++) rodada(f, 'A', true, 'outra');
+  assert.equal(f.nivelPergunta('Q'), 0);
+  const subidas = [1, 2, 3].map(() => rodada(f, 'A', true, 'Q').find((c) => c.pergunta)?.nivel);
+  assert.deepEqual(subidas, [1, 2, 3]);
+  for (let i = 0; i < 4; i++) rodada(f, 'qualquer' + i, true, 'Q');
+  assert.equal(f.nivelPergunta('Q'), 2, 'sem lendária na maioria das rodadas, desce');
+});
+
+test('fama: a sala registra as rodadas e manda o nível para cada um', () => {
+  const s = montar(4);
+  s.iniciar(1);
+  jogarTodos(s);
+  const [carta] = s.jogadas.get(s.ordem[0]);
+  for (let i = 0; i < 2; i++) rodada(s.fama, carta.texto, true);
+  assert.equal(s.estadoPara(1).jogadas[0].cartas[0].nivel, 1);
+  s.escolher(s.juiz, 0);
+  const e = s.estadoPara(1);
+  assert.equal(e.jogadas[0].cartas[0].nivel, 3);
+  assert.deepEqual(e.subiram.map((c) => [c.texto, c.nivel]), [[carta.texto, 3], [s.pergunta, 1]]);
+  s.proxima();
+  assert.deepEqual(s.estadoPara(1).subiram, []);
+  const cega = montar(3, 'cegas');
+  cega.iniciar(1);
+  assert.ok(cega.estadoPara(1).mao.every((c) => c.nivel === undefined), 'às cegas não entrega o nível');
+});
+
+test('fama: fica no arquivo, sem o texto das cartas, e aguenta arquivo estragado', () => {
+  const arquivo = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fama-')), 'dados', 'fama.json');
+  const f = new Fama(arquivo);
+  for (let i = 0; i < 3; i++) rodada(f, 'segredo', true);
+  f.gravar();
+  assert.ok(!fs.readFileSync(arquivo, 'utf8').includes('segredo'));
+  assert.equal(new Fama(arquivo).nivelResposta({ texto: 'segredo' }), 3);
+  fs.writeFileSync(arquivo, '{"r');
+  assert.equal(new Fama(arquivo).registros.size, 0);
+  assert.ok(fs.existsSync(arquivo + '.estragado'));
 });
