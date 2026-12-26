@@ -39,6 +39,7 @@ var aviso: Label
 ## Cartas que já estavam levantadas, para só animar as que mudaram.
 var _altas := {}
 var rolagem: ScrollContainer
+var roleta: Roleta
 var _aviso_ate := 0.0
 # Partes do editor que mudam sem recriar o campo de texto.
 var _ed_campo: LineEdit
@@ -143,6 +144,8 @@ func _ao_receber(m: Dictionary) -> void:
 		"outra_aba":
 			rede.retomada = {}
 			estado = {}
+			if is_instance_valid(roleta):
+				roleta.queue_free()
 			tela = "inicio"
 			_avisar("O jogo foi aberto em outra aba. Recarrega para voltar.")
 			_redesenhar()
@@ -163,10 +166,23 @@ func _ao_receber(m: Dictionary) -> void:
 					return
 				_avisar("O jogo começou!")
 			tela = "sala"
+			# Quem acabou de entrar ou reconectar não vê o giro.
+			if antes.has("rodada") and antes.rodada != m.rodada and m.fase in ["passando", "jogando"]:
+				_girar_roleta()
 			_redesenhar()
 
 
+func _girar_roleta() -> void:
+	if is_instance_valid(roleta):
+		roleta.queue_free()
+	roleta = Roleta.new(estado.roleta, estado.regra)
+	add_child(roleta)
+	move_child(aviso, -1)
+
+
 func _voltar_ao_inicio() -> void:
+	if is_instance_valid(roleta):
+		roleta.queue_free()
 	rede.retomada = {}
 	_guardar_sessao("")
 	estado = {}
@@ -879,28 +895,71 @@ func _nome(id: Variant) -> String:
 	return "alguém"
 
 
+## Quem recebe a carta que eu passar: o próximo da lista que está na mesa.
+func _a_esquerda() -> String:
+	var lista: Array = estado.jogadores
+	for i in lista.size():
+		if lista[i].id == estado.eu:
+			for k in range(1, lista.size()):
+				var j: Dictionary = lista[(i + k) % lista.size()]
+				if j.online:
+					return j.nome
+	return "alguém"
+
+
+## Ex.: "Ana +2, Beto −1".
+func _ganhos() -> String:
+	var partes: Array[String] = []
+	for j in estado.jogadores:
+		if int(j.ganhou) != 0:
+			partes.append("%s %s%d" % [j.nome, "+" if j.ganhou > 0 else "−", absi(int(j.ganhou))])
+	return ", ".join(partes) if partes else "Ninguém pontuou"
+
+
+func _campeoes() -> String:
+	var nomes: Array = estado.jogadores.filter(func(j: Dictionary) -> bool: return j.pontos >= estado.config.meta).map(func(j: Dictionary) -> String: return j.nome)
+	return " e ".join(nomes) + (" venceram" if nomes.size() > 1 else " venceu")
+
+
+func _faixa_regra() -> Control:
+	for regra in estado.roleta:
+		if regra.id == estado.regra:
+			var v := _coluna(0)
+			var p := PanelContainer.new()
+			p.add_theme_stylebox_override("panel", _caixa(BRASA, 8, 10))
+			p.add_child(v)
+			v.add_child(_texto(regra.nome, 17, PAPEL, true))
+			v.add_child(_texto(regra.texto, 14))
+			return p
+	return Control.new()
+
+
 func _tela_jogo(m: Control) -> void:
 	var fase: String = estado.fase
 	var dono: bool = estado.eu == estado.dono
 	var juiz: bool = estado.eu == estado.juiz
 	var n := int(estado.lacunas)
-	var ja_joguei := false
+	var pronto := false
 	for j in estado.jogadores:
 		if j.id == estado.eu:
 			ja_joguei = j.jogou
 	var titulo := ""
 	match fase:
+		"passando":
+			titulo = "Carta separada. Esperando os outros." if pronto else "Escolhe uma carta para passar para %s" % _a_esquerda()
+		"votando":
+			titulo = "Voto dado. Esperando os outros." if pronto else "Vota na pior de todas"
 		"jogando":
 			if juiz:
 				titulo = "Tu é o juiz. Espera o pessoal jogar."
-			elif ja_joguei:
+			elif pronto:
 				titulo = "Carta na mesa. Esperando os outros."
 			else:
 				titulo = "Escolhe tua carta" if n == 1 else "Escolhe %d cartas, na ordem" % n
 		"julgando":
 			titulo = "Escolhe a pior de todas" if juiz else "%s está julgando vocês" % _nome(estado.juiz)
 		"resultado":
-			titulo = "Ponto para %s" % _nome(estado.vencedor)
+			titulo = _ganhos()
 		"fim":
 			titulo = "%s venceu o velório!" % _nome(estado.vencedor)
 	# As cartas de baixo: a mão enquanto se joga, depois as jogadas da mesa.
@@ -975,7 +1034,11 @@ func _tela_jogo(m: Control) -> void:
 	if dono and fase in ["jogando", "julgando"]:
 		acoes.add_child(_botao("Pular espera", func() -> void: rede.enviar({"t": "pular"}), false))
 	var acao: Button
-	if fase == "jogando" and not juiz and not ja_joguei:
+	if fase == "passando" and not pronto:
+		acao = _botao("Passar carta", func() -> void: rede.enviar({"t": "passar", "id": selecao[0]}), true, selecao.size() == 1)
+	elif fase == "votando" and not pronto:
+		acao = _botao("Votar nessa", func() -> void: rede.enviar({"t": "votar", "indice": selecao[0]}), true, selecao.size() == 1)
+	elif fase == "jogando" and not pronto:
 		acao = _botao("Jogar", func() -> void: rede.enviar({"t": "jogar", "ids": selecao}), true, selecao.size() == n)
 	elif fase == "julgando" and juiz:
 		acao = _botao("Essa venceu", func() -> void: rede.enviar({"t": "escolher", "indice": selecao[0]}), true, selecao.size() == 1)

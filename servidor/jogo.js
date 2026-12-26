@@ -10,6 +10,25 @@ export const MAX_IMAGENS = 60; // por pessoa
 export const MAX_IMAGENS_SALA = MAX_IMAGENS * MAX_JOGADORES;
 const ESPERA_IMAGENS = 15_000;
 
+// Regras que a roleta sorteia, na ordem das fatias.
+export const REGRAS = [
+  { id: 'passar', nome: 'Passa pra esquerda', texto: 'Cada um passa uma carta da mão para quem está à esquerda.' },
+  { id: 'mesa', nome: 'A mesa vota', texto: 'Ninguém é juiz. Todo mundo joga e a mesa vota na pior.' },
+  { id: 'dobro', nome: 'Vale o dobro', texto: 'Quem ganhar esta rodada leva 2 pontos.' },
+  { id: 'maos', nome: 'Troca de mãos', texto: 'Cada um entregou a mão inteira para quem está à esquerda.' },
+  { id: 'assalto', nome: 'Assalto', texto: 'Quem ganhar ainda rouba 1 ponto de quem está na frente.' },
+  { id: 'cegas', nome: 'Às cegas', texto: 'As cartas da mão estão viradas. Joga sem ver.' },
+  { id: 'vizinho', nome: 'Ganha o vizinho', texto: 'O ponto vai para quem está à esquerda de quem vencer.' },
+  { id: 'extra', nome: 'Carta a mais', texto: 'Todo mundo joga uma carta a mais do que a pergunta pede.' },
+  { id: 'sorteio', nome: 'Deus decide', texto: 'Ninguém é juiz. Todo mundo joga e o vencedor sai no sorteio.' },
+  { id: 'aberta', nome: 'Sem segredo', texto: 'O juiz vê quem jogou cada carta.' },
+  { id: 'nova', nome: 'Mão nova', texto: 'Todo mundo jogou a mão fora e pegou outra.' },
+  { id: 'virada', nome: 'Virada', texto: 'Se quem está em último ganhar, leva 3 pontos.' },
+  { id: 'propina', nome: 'Propina', texto: 'O juiz também ganha 1 ponto nesta rodada.' },
+];
+const SEM_JUIZ = ['mesa', 'sorteio'];
+const EM_RODADA = ['passando', 'jogando', 'julgando', 'votando'];
+
 export class ErroDeJogo extends Error {}
 const falha = (msg) => { throw new ErroDeJogo(msg); };
 
@@ -64,7 +83,11 @@ export class Sala {
     this.pergunta = null;
     this.jogadas = new Map();
     this.ordem = [];
-    this.vencedor = null;
+    this.vencedores = []; // autores das jogadas escolhidas
+    this.ganhos = new Map(); // pontos que cada um ganhou ou perdeu na rodada
+    this.regra = null;
+    this.passadas = new Map(); // quem passa -> id da carta, que fica na mão até todos escolherem
+    this.votos = new Map(); // quem vota -> autor da jogada
     for (const j of this.jogadores) { j.pontos = 0; j.mao = []; }
   }
 
@@ -102,14 +125,14 @@ export class Sala {
     if (!j || j.online) return;
     if (this.fase === 'lobby') return this.sair(id);
     if (this.dono === id) this.passarDono();
-    if (this.juiz === id && ['jogando', 'julgando'].includes(this.fase)) this.anular();
+    if (this.juiz === id && EM_RODADA.includes(this.fase)) this.anular();
   }
 
   sair(id) {
     const j = this.achar(id);
     if (!j) return;
     const eraJuiz = this.juiz === id;
-    const emJogo = ['jogando', 'julgando'].includes(this.fase);
+    const emJogo = EM_RODADA.includes(this.fase);
     const indice = this.jogadores.indexOf(j);
     this.jogadores.splice(indice, 1);
     this.descarte?.push(...j.mao);
@@ -118,6 +141,10 @@ export class Sala {
       this.jogadas.delete(id);
       this.ordem = this.ordem.filter((x) => x !== id);
     }
+    this.passadas.delete(id);
+    this.votos.delete(id);
+    // Quem tinha votado em quem saiu vota de novo.
+    if (this.fase === 'votando') for (const [quem, autor] of this.votos) if (autor === id) this.votos.delete(quem);
     this.limparImagens();
     if (this.dono === id) this.passarDono();
     if (eraJuiz) {
@@ -125,8 +152,8 @@ export class Sala {
       this.indiceJuiz = indice - 1;
       this.juiz = null;
       if (emJogo) return this.anular();
-    }
-    if (this.fase === 'julgando' && this.ordem.length === 0) return this.anular();
+    } else if (indice <= this.indiceJuiz) this.indiceJuiz--;
+    if (['julgando', 'votando'].includes(this.fase) && this.ordem.length === 0) return this.anular();
     this.verificar();
   }
 
@@ -204,24 +231,46 @@ export class Sala {
     }
   }
 
+  // Nunca repete a regra da rodada anterior.
+  sortearRegra() {
+    const opcoes = REGRAS.filter((r) => r.id !== this.regra);
+    return opcoes[randomInt(opcoes.length)].id;
+  }
+
   novaRodada() {
     this.rodada++;
-    this.fase = 'jogando';
+    this.regra = this.sortearRegra();
+    this.fase = this.regra === 'passar' ? 'passando' : 'jogando';
     this.jogadas = new Map();
+    this.passadas = new Map();
+    this.votos = new Map();
     this.ordem = [];
-    this.vencedor = null;
+    this.vencedores = []; // autores das jogadas escolhidas
+    this.ganhos = new Map(); // pontos que cada um ganhou ou perdeu na rodada
     const n = this.jogadores.length;
     const atual = this.jogadores.findIndex((j) => j.id === this.juiz);
     if (atual >= 0) this.indiceJuiz = atual;
-    for (let k = 1; k <= n; k++) {
-      const i = (this.indiceJuiz + k + n) % n;
-      if (this.jogadores[i].online || k === n) { this.indiceJuiz = i; break; }
+    if (SEM_JUIZ.includes(this.regra)) this.juiz = null; // a vez de ser juiz fica guardada para a rodada seguinte
+    else {
+      for (let k = 1; k <= n; k++) {
+        const i = (this.indiceJuiz + k + n) % n;
+        if (this.jogadores[i].online || k === n) { this.indiceJuiz = i; break; }
+      }
+      this.juiz = this.jogadores[this.indiceJuiz]?.id ?? null;
     }
-    this.juiz = this.jogadores[this.indiceJuiz]?.id ?? null;
     if (!this.montePerguntas.length) this.montePerguntas = embaralhar(this.todasPerguntas);
     this.pergunta = this.montePerguntas.pop();
+    if (this.regra === 'nova') for (const j of this.jogadores) this.descarte.push(...j.mao.splice(0));
     for (const j of this.jogadores) this.completarMao(j);
+    if (this.regra === 'maos') {
+      const maos = this.jogadores.map((j) => j.mao);
+      this.jogadores.forEach((j, i) => { j.mao = maos.at(i - 1); });
+    }
+    if (this.regra === 'cegas') for (const j of this.jogadores) j.mao = embaralhar(j.mao);
   }
+
+  // Quantas cartas cada um joga nesta rodada.
+  quantas() { return this.pergunta ? lacunas(this.pergunta) + (this.regra === 'extra' ? 1 : 0) : 0; }
 
   anular() {
     for (const [id, cartas] of this.jogadas) this.achar(id)?.mao.push(...cartas);
@@ -229,12 +278,31 @@ export class Sala {
     if (this.jogadores.length) this.novaRodada();
   }
 
+  passar(id, carta) {
+    if (this.fase !== 'passando') falha('Agora não dá pra passar carta.');
+    if (this.passadas.has(id)) falha('Tu já escolheu a carta que vai passar.');
+    if (!this.achar(id).mao.some((c) => c.id === carta)) falha('Essa carta não está na tua mão.');
+    this.passadas.set(id, carta);
+    this.verificar();
+  }
+
+  // A roda é só de quem escolheu: quem caiu não perde nem ganha carta. À esquerda está o próximo da lista.
+  trocarCartas() {
+    const roda = this.jogadores.filter((j) => this.passadas.has(j.id));
+    const cartas = roda.map((j) => {
+      const i = j.mao.findIndex((c) => c.id === this.passadas.get(j.id));
+      return j.mao.splice(i, 1)[0];
+    });
+    cartas.forEach((c, i) => roda[(i + 1) % roda.length].mao.push(c));
+    this.fase = 'jogando';
+  }
+
   jogar(id, ids) {
     if (this.fase !== 'jogando') falha('Agora não dá pra jogar carta.');
     if (id === this.juiz) falha('Nesta rodada tu é o juiz.');
     if (this.jogadas.has(id)) falha('Tu já jogou nesta rodada.');
     const j = this.achar(id);
-    const n = lacunas(this.pergunta);
+    const n = this.quantas();
     if (!Array.isArray(ids) || ids.length !== n || new Set(ids).size !== n) falha(`Escolhe ${n} carta(s).`);
     const cartas = ids.map((c) => j.mao.find((m) => m.id === c) ?? falha('Essa carta não está na tua mão.'));
     j.mao = j.mao.filter((m) => !ids.includes(m.id));
@@ -242,25 +310,86 @@ export class Sala {
     this.verificar();
   }
 
+  // Segue o jogo quando ninguém que está na mesa falta fazer a sua parte.
   verificar() {
-    if (this.fase !== 'jogando' || !this.jogadas.size) return;
-    if (this.online().every((j) => j.id === this.juiz || this.jogadas.has(j.id))) this.julgar();
+    if (!this.online().length || !this.online().every((j) => this.pronto(j))) return;
+    if (this.fase === 'passando') this.trocarCartas();
+    else if (this.fase === 'jogando' && this.jogadas.size) this.julgar();
+    else if (this.fase === 'votando' && (this.votos.size || this.ordem.length === 1)) this.apurar();
+  }
+
+  pronto(j) {
+    switch (this.fase) {
+      case 'passando': return this.passadas.has(j.id) || !j.mao.length;
+      case 'jogando': return j.id === this.juiz || this.jogadas.has(j.id);
+      case 'votando': return this.votos.has(j.id) || !this.ordem.some((autor) => autor !== j.id);
+      default: return false;
+    }
   }
 
   julgar() {
-    this.fase = 'julgando';
     this.ordem = embaralhar([...this.jogadas.keys()]);
+    this.fase = this.regra === 'mesa' ? 'votando' : 'julgando';
+    if (this.fase === 'votando' && this.ordem.length === 1) this.apurar();
+    if (this.regra === 'sorteio') this.premiar([this.ordem[randomInt(this.ordem.length)]]);
   }
 
   escolher(id, indice) {
     if (this.fase !== 'julgando') falha('Ainda não é hora de escolher.');
     if (id !== this.juiz) falha('Só o juiz escolhe.');
-    const autor = this.ordem[indice] ?? falha('Escolha inválida.');
-    this.vencedor = autor;
-    const j = this.achar(autor);
-    j.pontos++;
+    this.premiar([this.ordem[indice] ?? falha('Escolha inválida.')]);
+  }
+
+  votar(id, indice) {
+    if (this.fase !== 'votando') falha('Agora não é hora de votar.');
+    if (this.votos.has(id)) falha('Tu já votou.');
+    const autor = this.ordem[indice] ?? falha('Voto inválido.');
+    if (autor === id) falha('Não vale votar em ti.');
+    this.votos.set(id, autor);
+    this.verificar();
+  }
+
+  contarVotos(autor) { return [...this.votos.values()].filter((a) => a === autor).length; }
+
+  // No empate, todos os mais votados pontuam.
+  apurar() {
+    const maior = Math.max(...this.ordem.map((a) => this.contarVotos(a)));
+    this.premiar(this.ordem.filter((a) => this.contarVotos(a) === maior));
+  }
+
+  premiar(autores) {
+    const pontos = this.jogadores.map((j) => j.pontos);
+    const ultimo = Math.min(...pontos);
+    const temUltimo = ultimo < Math.max(...pontos);
+    this.vencedores = autores;
+    for (const a of autores) {
+      const i = this.jogadores.findIndex((j) => j.id === a);
+      const j = this.jogadores[i];
+      if (this.regra === 'vizinho') this.pontuar(this.jogadores[(i + 1) % this.jogadores.length], 1);
+      else if (this.regra === 'dobro') this.pontuar(j, 2);
+      else if (this.regra === 'virada' && temUltimo && j.pontos === ultimo) this.pontuar(j, 3);
+      else this.pontuar(j, 1);
+      if (this.regra === 'assalto') this.assaltar(j);
+    }
+    const juiz = this.regra === 'propina' && this.achar(this.juiz);
+    if (juiz) this.pontuar(juiz, 1);
     for (const cartas of this.jogadas.values()) this.descarte.push(...cartas);
-    this.fase = j.pontos >= this.config.meta ? 'fim' : 'resultado';
+    this.fase = this.jogadores.some((j) => j.pontos >= this.config.meta) ? 'fim' : 'resultado';
+  }
+
+  pontuar(j, n) {
+    j.pontos += n;
+    this.ganhos.set(j.id, (this.ganhos.get(j.id) ?? 0) + n);
+  }
+
+  // A vítima é quem tem mais pontos entre os outros; no empate, uma delas no sorteio.
+  assaltar(ladrao) {
+    const outros = this.jogadores.filter((j) => j !== ladrao && j.pontos > 0);
+    if (!outros.length) return;
+    const maior = Math.max(...outros.map((j) => j.pontos));
+    const [vitima] = embaralhar(outros.filter((j) => j.pontos === maior));
+    this.pontuar(vitima, -1);
+    this.pontuar(ladrao, 1);
   }
 
   proxima(id) {
@@ -272,8 +401,10 @@ export class Sala {
   // O dono destrava a mesa quando alguém sumiu sem fechar o jogo.
   pular(id) {
     if (id !== this.dono) falha('Só quem criou a sala pode pular.');
-    if (this.fase === 'jogando' && this.jogadas.size) this.julgar();
-    else if (['jogando', 'julgando'].includes(this.fase)) this.anular();
+    if (this.fase === 'passando') this.trocarCartas();
+    else if (this.fase === 'jogando' && this.jogadas.size) this.julgar();
+    else if (this.fase === 'votando' && this.votos.size) this.apurar();
+    else if (EM_RODADA.includes(this.fase)) this.anular();
   }
 
   denovo(id) {
@@ -295,17 +426,21 @@ export class Sala {
       eu: id, dono: this.dono, juiz: this.juiz, config: this.config,
       minimo: MIN_JOGADORES,
       nossas: { perguntas: soma('perguntas'), respostas: soma('respostas') },
-      jogadores: this.jogadores.map((j) => ({ id: j.id, nome: j.nome, pontos: j.pontos, online: j.online, jogou: this.jogadas.has(j.id) })),
+      jogadores: this.jogadores.map((j) => ({ id: j.id, nome: j.nome, pontos: j.pontos, online: j.online, jogou: this.jogadas.has(j.id), pronto: this.pronto(j), ganhou: this.ganhos.get(j.id) ?? 0 })),
+      roleta: REGRAS, regra: this.regra,
       pergunta: this.pergunta,
-      lacunas: this.pergunta ? lacunas(this.pergunta) : 0,
-      mao: eu.mao,
-      jogadas: this.fase === 'julgando' || revelado
+      lacunas: this.quantas(),
+      mao: this.regra === 'cegas' && this.fase === 'jogando' ? eu.mao.map(({ id }) => ({ id, texto: '', oculta: true })) : eu.mao,
+      jogadas: ['julgando', 'votando'].includes(this.fase) || revelado
         ? this.ordem.filter((a) => this.jogadas.has(a)).map((a) => ({
             cartas: this.jogadas.get(a).map(({ texto, imagem }) => ({ texto, imagem })),
-            ...(revelado && { autor: this.achar(a)?.nome ?? 'Quem saiu', venceu: a === this.vencedor }),
+            ...((revelado || this.regra === 'aberta') && { autor: this.achar(a)?.nome ?? 'Quem saiu' }),
+            ...(revelado && { venceu: this.vencedores.includes(a) }),
+            ...(revelado && this.regra === 'mesa' && { votos: this.contarVotos(a) }),
           }))
         : [],
-      vencedor: this.vencedor,
+      minha: this.ordem.filter((a) => this.jogadas.has(a)).indexOf(id),
+      vencedores: this.vencedores,
     };
   }
 }
