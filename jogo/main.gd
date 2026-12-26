@@ -20,6 +20,7 @@ const ARQUIVO := "user://cartas.json"
 const PASTA_IMAGENS := "user://imagens/"
 const MAX_TEXTO := 140
 const MAX_IMAGENS := 60
+const MAX_CARTAS := 200
 const FONTE_TITULO := preload("res://fontes/sansita.woff2")
 const FONTE_CARTA := preload("res://fontes/alegreya-sans-extra.woff2")
 
@@ -1284,7 +1285,12 @@ func _tela_editor(m: Control) -> void:
 	var a: VBoxContainer = cols[0]
 	var b: VBoxContainer = cols[1]
 	a.size_flags_stretch_ratio = 0.9
-	a.add_child(_texto("Minhas cartas", 32 if retrato else 48, PAPEL, true))
+	var topo := _linha(8)
+	var titulo := _texto("Minhas cartas", 32 if retrato else 48, PAPEL, true)
+	titulo.size_flags_horizontal = SIZE_EXPAND_FILL
+	topo.add_child(titulo)
+	topo.add_child(_botao_importar())
+	a.add_child(topo)
 	_ed_abas = _linha(8)
 	a.add_child(_ed_abas)
 	var dica := "Escreve a pergunta" if aba == "perguntas" else "Escreve a resposta"
@@ -1306,6 +1312,68 @@ func _tela_editor(m: Control) -> void:
 		tela = "inicio" if estado.is_empty() else "sala"
 		_redesenhar()))
 	_editor_atualizar()
+
+
+func _botao_importar() -> Button:
+	var b := _botao("Importar", func() -> void:
+		if not OS.has_feature("web"):
+			_avisar("Para importar um baralho, abre o jogo no navegador."), false)
+	b.size_flags_vertical = SIZE_SHRINK_CENTER
+	if OS.has_feature("web"):
+		var w := CampoWeb.new()
+		w.json = true
+		w.ao_escolher = _importar
+		b.add_child(w)
+	return b
+
+
+## Soma às cartas deste aparelho as de um arquivo {"perguntas": [...], "respostas": [...]}.
+## As imagens não vêm no arquivo: entram depois, em Editar.
+func _importar(conteudo: String) -> void:
+	var leitor := JSON.new()
+	if conteudo.strip_edges() == "":
+		_avisar("Não consegui ler esse arquivo.")
+		return
+	if leitor.parse(conteudo) != OK:
+		_avisar("O JSON tem um erro perto da linha %d." % (leitor.get_error_line() + 1))
+		return
+	var d: Variant = leitor.data
+	if not d is Dictionary or not (d.get("perguntas") is Array or d.get("respostas") is Array):
+		_avisar("O arquivo precisa ter as listas \"perguntas\" e \"respostas\".")
+		return
+	var entraram := {"perguntas": 0, "respostas": 0}
+	var fora := 0
+	for tipo: String in entraram:
+		var lista: Array = minhas[tipo]
+		var novas: Variant = d.get(tipo)
+		if not novas is Array:
+			continue
+		for c: Variant in novas:
+			var t: Variant = c.get("texto") if c is Dictionary else c
+			t = " ".join(t.split("\n")).strip_edges() if t is String else ""
+			if tipo == "perguntas":
+				t = _normalizar(t)
+			var repetida := lista.any(func(x: Variant) -> bool: return (x if x is String else x.texto) == t)
+			if t == "" or t.length() > MAX_TEXTO or t.count("____") > 3 or repetida or lista.size() >= MAX_CARTAS:
+				fora += 1
+				continue
+			if tipo == "perguntas":
+				lista.append(t)
+			else:
+				lista.append({"texto": t, "imagem": ""})
+			entraram[tipo] += 1
+	var resumo := "Entraram %d perguntas e %d respostas." % [entraram.perguntas, entraram.respostas]
+	if fora > 0:
+		resumo += " %d ficaram de fora: repetidas, vazias, longas ou acima do limite." % fora
+	_avisar(resumo)
+	if entraram.perguntas + entraram.respostas == 0:
+		return
+	_salvar()
+	if not estado.is_empty():
+		_enviar_cartas()
+	# O arquivo pode terminar de abrir depois que a pessoa já saiu do editor.
+	if tela == "editor":
+		_editor_atualizar()
 
 
 func _esvaziar(c: Control) -> void:
@@ -1502,8 +1570,8 @@ func _guardar_carta() -> void:
 	if lista.has(nova) and nova != editando:
 		_avisar("Essa carta já existe.")
 		return
-	if editando == null and lista.size() >= 200:
-		_avisar("Limite de 200 cartas de cada tipo.")
+	if editando == null and lista.size() >= MAX_CARTAS:
+		_avisar("Limite de %d cartas de cada tipo." % MAX_CARTAS)
 		return
 	if aba == "respostas" and rascunho_imagem != "":
 		if lista.filter(func(c: Dictionary) -> bool: return c.imagem != "" and c != editando).size() >= MAX_IMAGENS:
