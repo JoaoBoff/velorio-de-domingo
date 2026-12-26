@@ -7,6 +7,7 @@ uniform sampler2D face : source_color, filter_linear_mipmap_anisotropic;
 uniform vec4 recorte = vec4(0.0, 0.0, 1.0, 1.0);
 uniform float brilho = 0.0;
 uniform float apagado = 0.0;
+uniform int nivel = 0;
 varying vec3 mundo;
 
 void vertex() {
@@ -33,6 +34,12 @@ void fragment() {
 	}
 	ALBEDO = c * (1.0 - 0.5 * apagado);
 	EMISSION = vec3(1.0, 0.72, 0.18) * c * brilho;
+	if (nivel > 0) {
+		// O brilho da carta especial passa por cima do papel, já que a face é uma imagem parada.
+		vec3 luz = nivel == 1 ? vec3(0.35, 0.68, 1.0) : (nivel == 2 ? 0.5 + 0.5 * cos(6.28 * (UV.x + UV.y + TIME * 0.2 + vec3(0.0, 0.33, 0.67))) : vec3(1.0, 0.78, 0.35));
+		float passa = fract(TIME * 0.22 + mundo.x) * 4.0 - 1.0;
+		EMISSION += (luz * smoothstep(0.35, 0.0, abs(UV.x + UV.y * 0.5 - passa)) * 0.5 + c * 0.10 * float(nivel)) * (1.0 - 0.8 * apagado);
+	}
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.1;
 	facho = luz_do_facho(mundo);

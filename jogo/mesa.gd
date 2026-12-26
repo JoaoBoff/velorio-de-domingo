@@ -13,6 +13,7 @@ const MADEIRA := preload("res://sombreadores/madeira.gdshader")
 const PLATEIA := preload("res://sombreadores/plateia.gdshader")
 const LAMPADA := preload("res://sombreadores/lampada.gdshader")
 const CARTA := preload("res://sombreadores/carta.gdshader")
+const COLUNA := preload("res://sombreadores/coluna_de_luz.gdshader")
 
 const TAMPO := 0.74
 const CARTA_L := 0.15
@@ -699,6 +700,7 @@ func _recolher(cartas: Array) -> void:
 func _virar_pergunta(dados: Dictionary) -> void:
 	_por_face(0, dados, true)
 	_pergunta = _nova_carta(_frente(0))
+	_pergunta.get_surface_override_material(0).set_shader_parameter("nivel", dados.nivel)
 	_pergunta.scale = Vector3.ONE * 1.35
 	_objetos.add_child(_pergunta)
 	_pergunta.position = _monte.position + Vector3(0, 0.07, 0)
@@ -756,15 +758,40 @@ func _revelar(jogadas: Array) -> void:
 				c.scale = Vector3.ONE * 1.2
 				var n: int = jogadas[i].cartas.size()
 				_voar(c, centro + Vector3((k - (n - 1) / 2.0) * 0.06, k * 0.003, k * 0.012), DEITADA + Vector3(0, sin(i * 5.0 + k * 2.0) * 0.07, 0), 0.4 + i * 0.12, 0.6)
+				var nivel := int(jogadas[i].cartas[k].get("nivel", 0))
+				c.get_surface_override_material(0).set_shader_parameter("nivel", nivel)
+				c.set_meta("vaga", vaga - 1)
+				c.set_meta("nivel", nivel)
+				if nivel == 3:
+					_anunciar(c, 0.95 + i * 0.12)
 				grupo.append(c)
 			_reveladas.append(grupo)
 	var ha_vencedora := jogadas.any(func(g: Dictionary) -> bool: return g.get("venceu", false))
 	for i in mini(jogadas.size(), _reveladas.size()):
 		var venceu: bool = jogadas[i].get("venceu", false)
-		for c in _reveladas[i]:
+		for k in _reveladas[i].size():
+			var c: Node3D = _reveladas[i][k]
 			var m: ShaderMaterial = c.get_surface_override_material(0)
+			# A carta que acabou de mudar de nível troca de cara ali mesmo.
+			var nivel := int(jogadas[i].cartas[k].get("nivel", 0))
+			if nivel != c.get_meta("nivel") and c.get_meta("vaga") < 30:
+				c.set_meta("nivel", nivel)
+				m.set_shader_parameter("nivel", nivel)
+				_por_face(c.get_meta("vaga"), jogadas[i].cartas[k], false)
 			m.set_shader_parameter("brilho", 0.28 if venceu else 0.0)
 			m.set_shader_parameter("apagado", 1.0 if ha_vencedora and not venceu else 0.0)
+
+
+## A lendária pousa na mesa com uma coluna de luz, que depois fica só acesa de leve.
+func _anunciar(c: Node3D, espera: float) -> void:
+	var luz := _material(COLUNA, {"forca": 0.0})
+	var coluna := _peca(_torno([[0.075, 0.0], [0.10, 0.4], [0.15, 0.85], [0.20, 1.25]], 28), luz, Vector3(0, 0, 0.004), c)
+	coluna.rotation.x = PI / 2
+	coluna.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var t := coluna.create_tween()
+	t.tween_interval(espera)
+	t.tween_method(func(f: float) -> void: luz.set_shader_parameter("forca", f), 0.0, 1.9, 0.22)
+	t.tween_method(func(f: float) -> void: luz.set_shader_parameter("forca", f), 1.9, 0.22, 1.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 func _olhares(e: Dictionary) -> void:

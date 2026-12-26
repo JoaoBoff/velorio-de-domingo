@@ -96,7 +96,7 @@ export class Fama {
         const [j, v, s] = this.registros.get(k) ?? [0, 0, 0];
         this.anotar(k, [j + 1, v + (venceu ? 1 : 0), s + sorte]);
         const nivel = this.nivelResposta({ texto, imagem });
-        if (nivel > antes) subiram.push({ texto, imagem, nivel });
+        if (nivel > antes) subiram.push({ texto, imagem, antes, nivel });
       }
     }
     const antes = this.nivelPergunta(pergunta);
@@ -104,7 +104,7 @@ export class Fama {
     const [rodadas, vezes] = this.registros.get(k) ?? [0, 0];
     this.anotar(k, [rodadas + 1, vezes + (cartas.some((c) => this.nivelResposta(c) === 3) ? 1 : 0)]);
     const nivel = this.nivelPergunta(pergunta);
-    if (nivel > antes) subiram.push({ texto: pergunta, pergunta: true, nivel });
+    if (nivel > antes) subiram.push({ texto: pergunta, pergunta: true, antes, nivel });
     return subiram.sort((a, b) => b.nivel - a.nivel);
   }
 }
