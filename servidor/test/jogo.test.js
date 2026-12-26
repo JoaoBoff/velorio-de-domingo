@@ -18,7 +18,7 @@ const jogarTodos = (s) => {
   for (const j of [...s.jogadores]) if (s.fase === 'jogando' && j.online && j.id !== s.juiz && !s.jogadas.has(j.id)) s.jogar(j.id, j.mao.slice(0, s.quantas()).map((c) => c.id));
 };
 const contar = (s) => {
-  const naMesa = ['jogando', 'julgando'].includes(s.fase) ? [...s.jogadas.values()].flat() : [];
+  const naMesa = ['jogando', 'julgando', 'votando'].includes(s.fase) ? [...s.jogadas.values()].flat() : [];
   const ids = [...s.monte, ...s.descarte, ...s.jogadores.flatMap((j) => j.mao), ...naMesa].map((c) => c.id);
   assert.equal(new Set(ids).size, ids.length, 'carta duplicada');
   return ids.length;
@@ -206,17 +206,71 @@ test('mesa: sair no meio da votação não trava nem deixa voto perdido', () => 
   assert.deepEqual(pontos(s), [0, 1, 1]);
 });
 
-test('sair ou pular na hora de passar carta não trava', () => {
+test('sair ou deixar o tempo acabar na hora de passar carta não trava', () => {
   const s = montar(4, 'passar');
   s.iniciar(1);
   const outros = s.jogadores.filter((j) => j.id !== s.juiz).map((j) => j.id);
   s.passar(outros[0], s.achar(outros[0]).mao[0].id);
   s.sair(outros[1]);
-  s.pular(s.dono);
+  s.esgotar();
   assert.equal(s.fase, 'jogando');
   assert.equal(contar(s), baralho.respostas.length);
   s.sair(s.juiz);
   assert.equal(s.fase, 'passando');
+});
+
+test('tempo esgotado: o jogo escolhe por quem não agiu e a partida chega ao fim em qualquer regra', () => {
+  const vistas = new Set();
+  for (let v = 0; v < 60; v++) {
+    const s = montar(3 + (v % 8));
+    delete s.sortearRegra;
+    s.configurar(1, { meta: 10 });
+    s.iniciar(1);
+    if (v % 2) s.desconectar(2);
+    while (s.fase !== 'fim') {
+      vistas.add(s.regra);
+      const { fase } = s;
+      s.esgotar();
+      assert.notEqual(s.fase, fase);
+      assert.equal(contar(s), baralho.respostas.length);
+      if (s.fase === 'resultado') s.proxima();
+    }
+  }
+  assert.equal(vistas.size, REGRAS.length);
+});
+
+test('tempo esgotado: respeita quem já jogou e só mexe em quem falta', () => {
+  const s = montar(4);
+  s.iniciar(1);
+  const a = s.jogadores.find((j) => j.id !== s.juiz);
+  const minhas = a.mao.slice(0, s.quantas());
+  const { prazo } = s;
+  s.jogar(a.id, minhas.map((c) => c.id));
+  assert.equal(s.prazo, prazo, 'jogar não dá tempo extra aos outros');
+  s.esgotar();
+  assert.equal(s.fase, 'julgando');
+  assert.deepEqual(s.jogadas.get(a.id), minhas);
+  assert.equal(s.jogadas.size, 3);
+  assert.equal(s.automatica, false);
+  s.esgotar();
+  assert.equal(s.fase, 'resultado');
+  assert.equal(s.automatica, true);
+  s.proxima();
+  assert.equal(s.automatica, false);
+});
+
+test('tempo esgotado: só o juiz na mesa espera alguém voltar, com o tempo inteiro', () => {
+  const s = montar(3);
+  s.iniciar(1);
+  const outros = s.jogadores.filter((j) => j.id !== s.juiz);
+  for (const j of outros) s.desconectar(j.id);
+  s.prazo = 0;
+  s.esgotar();
+  assert.equal(s.fase, 'jogando');
+  assert.ok(s.prazo > Date.now());
+  s.prazo = 0;
+  s.voltar(outros[0].token);
+  assert.ok(s.prazo > Date.now());
 });
 
 test('regras de pontos', () => {
@@ -312,6 +366,23 @@ test('pela rede: criar, entrar, jogar até o fim e reconectar', { timeout: 20_00
   a.ws.send(JSON.stringify({ t: 'iniciar' }));
   const e = await fim;
   assert.ok(e.jogadores.some((j) => j.pontos >= 3));
+  srv.encerrar();
+});
+
+test('pela rede: ninguém joga e o relógio leva a partida até o fim', { timeout: 20_000 }, async () => {
+  const srv = criarServidor({ pausaResultado: 5, tempoJogada: 10, tempoRoleta: 0, folga: 0, pasta: 'nao-existe' });
+  await new Promise((r) => srv.listen(0, r));
+  const url = `ws://127.0.0.1:${srv.address().port}/ws`;
+  const abrir = (abertura, reagir) => {
+    const ws = new WebSocket(url);
+    ws.on('open', () => ws.send(JSON.stringify(abertura)));
+    ws.on('message', (d) => reagir(JSON.parse(d), ws));
+  };
+  await new Promise((fim) => abrir({ t: 'criar', nome: 'Ana' }, (m, ws) => {
+    if (m.t === 'entrou') for (const nome of ['Beto', 'Caio']) abrir({ t: 'entrar', codigo: m.codigo, nome }, () => {});
+    if (m.fase === 'lobby' && m.jogadores.length === 3) ws.send(JSON.stringify({ t: 'iniciar' }));
+    if (m.fase === 'fim') fim();
+  }));
   srv.encerrar();
 });
 

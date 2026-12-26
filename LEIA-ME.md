@@ -13,6 +13,10 @@ No cliente, `mesa.gd` é a cena 3D (circo, plateia, bonecos, cartas na mesa), `m
 
 Toda rodada começa com a roleta, que sorteia uma regra para a mesa (nunca a mesma duas vezes seguidas). As regras estão na lista `REGRAS`, em `servidor/jogo.js`. Para tirar uma do jogo, basta apagar a linha dela.
 
+## Tempo
+
+Cada jogada (jogar, passar carta, votar ou julgar) tem 20 segundos. Quando o tempo acaba, vale a carta que a pessoa já tinha marcado; se não marcou, o jogo sorteia por ela. Os tempos são `TEMPO_JOGADA` e `TEMPO_ROLETA`, em `servidor/jogo.js`.
+
 ## Rodar no PC
 
     cd servidor
