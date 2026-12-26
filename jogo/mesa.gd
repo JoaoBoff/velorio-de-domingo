@@ -13,7 +13,6 @@ const MADEIRA := preload("res://sombreadores/madeira.gdshader")
 const PLATEIA := preload("res://sombreadores/plateia.gdshader")
 const LAMPADA := preload("res://sombreadores/lampada.gdshader")
 const CARTA := preload("res://sombreadores/carta.gdshader")
-const COLUNA := preload("res://sombreadores/coluna_de_luz.gdshader")
 
 const TAMPO := 0.74
 const CARTA_L := 0.15
@@ -782,16 +781,14 @@ func _revelar(jogadas: Array) -> void:
 			m.set_shader_parameter("apagado", 1.0 if ha_vencedora and not venceu else 0.0)
 
 
-## A lendária pousa na mesa com uma coluna de luz, que depois fica só acesa de leve.
+## A lendária acende quando pousa na mesa.
 func _anunciar(c: Node3D, espera: float) -> void:
-	var luz := _material(COLUNA, {"forca": 0.0})
-	var coluna := _peca(_torno([[0.075, 0.0], [0.10, 0.4], [0.15, 0.85], [0.20, 1.25]], 28), luz, Vector3(0, 0, 0.004), c)
-	coluna.rotation.x = PI / 2
-	coluna.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var t := coluna.create_tween()
+	var m: ShaderMaterial = c.get_surface_override_material(0)
+	var acender := func(f: float) -> void: m.set_shader_parameter("clarao", f)
+	var t := c.create_tween()
 	t.tween_interval(espera)
-	t.tween_method(func(f: float) -> void: luz.set_shader_parameter("forca", f), 0.0, 1.9, 0.22)
-	t.tween_method(func(f: float) -> void: luz.set_shader_parameter("forca", f), 1.9, 0.22, 1.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	t.tween_method(acender, 0.0, 1.0, 0.15)
+	t.tween_method(acender, 1.0, 0.0, 1.4).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 func _olhares(e: Dictionary) -> void:

@@ -8,12 +8,12 @@ const CERVEJA := Color("ffc233")
 const BRASA := Color("c2402a")
 const AZUL := Color("285a86")
 const APAGADO := Color("6d6a72")
-## Nível da carta, que o servidor calcula: [nome, cor, letra da resposta, letra da placa].
+## Nível da carta, que o servidor calcula: [nome, cor, letra da resposta, letra do nome do nível].
 const NIVEIS := [
 	["", PAPEL, TINTA, TINTA],
-	["Rara", Color("4fa3f0"), PAPEL, Color("dcefff")],
-	["Épica", Color("c65cf0"), PAPEL, Color("f8dcff")],
-	["Lendária", Color("ffb52e"), Color("331503"), Color("ffe9a6")],
+	["Rara", Color("4f8fd0"), PAPEL, Color("bcdcfa")],
+	["Épica", Color("a55fd6"), PAPEL, Color("e6c6fa")],
+	["Lendária", Color("ffb52e"), Color("2e1503"), Color("ffe2a0")],
 ]
 const ESPECIAL := preload("res://sombreadores/carta_especial.gdshader")
 const ARQUIVO := "user://cartas.json"
@@ -505,7 +505,6 @@ func _face(dados: Dictionary, pergunta: bool, tam: Vector2, animada := true) -> 
 	if nivel > 0:
 		s.bg_color = Color.TRANSPARENT
 		s.set_content_margin_all(tam.x * 0.115)
-		s.content_margin_top = tam.x * (0.18 if nivel == 3 else 0.115)
 		s.content_margin_bottom = tam.x * 0.075
 		p.add_child(_fundo_especial(nivel, tam, s, pergunta, animada))
 	else:
@@ -532,7 +531,7 @@ func _face(dados: Dictionary, pergunta: bool, tam: Vector2, animada := true) -> 
 		l.add_theme_constant_override("line_spacing", -int(letra * 0.16))
 		v.add_child(l)
 	if nivel > 0:
-		_por_placa(v, nivel, tam.x)
+		_por_nome_do_nivel(v, nivel, tam.x, pergunta)
 	return p
 
 
@@ -563,12 +562,12 @@ func _fundo_especial(nivel: int, tam: Vector2, margens: StyleBox, pergunta := fa
 	return guia
 
 
-func _por_placa(v: VBoxContainer, nivel: int, largura: float) -> void:
+func _por_nome_do_nivel(v: VBoxContainer, nivel: int, largura: float, pergunta: bool) -> void:
 	var resto := _vao()
 	if v.get_child(0) is TextureRect:
 		resto.size_flags_vertical = SIZE_FILL
 	v.add_child(resto)
-	var nome := _texto(NIVEIS[nivel][0], int(largura * 0.1), NIVEIS[nivel][3], true)
+	var nome := _texto(NIVEIS[nivel][0], int(largura * 0.1), NIVEIS[nivel][3] if nivel < 3 or pergunta else Color("5a3206"), true)
 	nome.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	nome.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	nome.custom_minimum_size.y = largura * 0.12
@@ -691,7 +690,6 @@ func _carta_pergunta(t: String, tam := 23, respostas: Array = [], nivel := 0) ->
 		s.set_content_margin_all(20 if retrato else 28)
 		var fundo := _fundo_especial(nivel, Vector2(200, 100), s, true)
 		var m: ShaderMaterial = fundo.get_node("Fundo").material
-		m.set_shader_parameter("placa", false)
 		m.set_shader_parameter("unidade", 170.0)
 		p.resized.connect(func() -> void: m.set_shader_parameter("tamanho", p.size))
 		p.add_child(fundo)

@@ -9,7 +9,7 @@ Jogo de cartas de humor pesado para 3 a 10 pessoas, no navegador (PC e celular).
 
 No cliente, `mesa.gd` é a cena 3D (circo, plateia, bonecos, cartas na mesa), `main.gd` são as telas por cima dela e `recorte.gd` é o papel recortado dos botões e painéis. Para trocar o boneco, muda `jogo/modelos/corpo.obj` e `cabeca.obj`: ele olha para -Z, com os pés em y = 0.
 
-As cartas com nível são desenhadas por `sombreadores/carta_especial.gdshader` (moldura, brilho e aura), e `subida.gd` é a animação de quando uma carta vira épica ou lendária.
+As cartas com nível são desenhadas por `sombreadores/carta_especial.gdshader` (borda, fundo e brilho), e `subida.gd` é a animação de quando uma carta vira épica ou lendária.
 
 ## Roleta
 

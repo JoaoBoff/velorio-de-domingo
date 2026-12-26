@@ -1,6 +1,6 @@
 class_name Subida
 extends Control
-## Animação de quando uma carta vira épica ou lendária: ela gira no meio da tela, estoura em luz e mostra o nível novo.
+## Animação de quando uma carta vira épica ou lendária: ela gira no meio da tela e, num clarão, mostra o nível novo.
 ## Some sozinha; um toque fecha antes.
 
 const FONTE := preload("res://fontes/sansita.woff2")
@@ -59,7 +59,7 @@ func _ready() -> void:
 	t.tween_interval(ESPERA)
 	t.tween_callback(_aparecer)
 	t.tween_property(self, "modulate:a", 1.0, 0.2)
-	t.parallel().tween_method(_por.bind("raios"), 0.0, 0.6, 0.5)
+	t.parallel().tween_method(_por.bind("halo"), 0.0, 0.6, 0.5)
 	_carta.scale = Vector2.ONE * 0.3
 	t.parallel().tween_property(_carta, "scale", Vector2.ONE * 0.92, 0.55).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	# Treme juntando força.
@@ -93,8 +93,7 @@ func _virar() -> void:
 	_depois.modulate.a = 1.0
 	var t := create_tween().set_parallel()
 	t.tween_method(_por.bind("clarao"), 0.9, 0.0, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	t.tween_method(_por.bind("voo"), 0.002, 1.0, 1.8)
-	t.tween_method(_por.bind("raios"), 1.5, 1.0, 1.2)
+	t.tween_method(_por.bind("halo"), 1.5, 1.0, 1.2)
 
 
 func _arrumar() -> void:
