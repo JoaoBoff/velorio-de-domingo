@@ -11,6 +11,19 @@ No cliente, `mesa.gd` é a cena 3D (circo, plateia, bonecos, cartas na mesa), `m
 
 As cartas com nível são desenhadas por `sombreadores/carta_especial.gdshader` (borda, fundo e brilho), e `subida.gd` é a animação de quando uma carta vira épica ou lendária.
 
+## Importar um baralho
+
+Em "Minhas cartas", o botão **Importar** abre um arquivo `.json` neste formato:
+
+```json
+{
+  "perguntas": ["O que tem dentro do freezer da vizinha?", "O SUS agora cobre ____."],
+  "respostas": ["Um pão de queijo gigante", "O wi-fi do vizinho"]
+}
+```
+
+`____` é a lacuna (até 3 por pergunta). Cada carta tem até 140 letras, com até 200 perguntas e 200 respostas por pessoa. As cartas do arquivo se somam às que já estão no aparelho, e as repetidas ficam de fora. As imagens entram depois, em **Editar**, na carta de resposta.
+
 ## Roleta
 
 Toda rodada começa com a roleta, que sorteia uma regra para a mesa (nunca a mesma duas vezes seguidas). As regras estão na lista `REGRAS`, em `servidor/jogo.js`. Para tirar uma do jogo, basta apagar a linha dela.

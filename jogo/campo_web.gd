@@ -2,8 +2,9 @@ class_name CampoWeb
 extends Node
 ## Põe um <input> do navegador exatamente sobre um LineEdit. O canvas não recebe
 ## acentos compostos nem abre o teclado do celular; o <input> faz as duas coisas.
-## Com `ao_escolher`, põe um seletor de imagem invisível sobre um botão: o navegador
-## só abre a galeria quando o toque cai direto num <input>.
+## Com `ao_escolher`, põe um seletor de arquivo invisível sobre um botão: o navegador
+## só abre a galeria quando o toque cai direto num <input>. Ele recebe a imagem em
+## base64 ou, com `json`, o texto do arquivo; "" se não deu para ler.
 
 const JS := """
 window.velorio = {
@@ -32,19 +33,20 @@ window.velorio = {
     c.oninput();
     return true;
   },
-  criarArquivo(id, dica, aoEscolher) {
+  criarArquivo(id, dica, json, aoEscolher) {
     const c = document.createElement('input');
-    Object.assign(c, { type: 'file', accept: 'image/*', title: dica });
+    Object.assign(c, { type: 'file', accept: json ? '.json,application/json,text/plain' : 'image/*', title: dica });
     c.setAttribute('aria-label', dica);
     c.style.cssText = 'position:fixed;box-sizing:border-box;margin:0;opacity:0;cursor:pointer;z-index:5';
     c.onchange = async () => {
       const arquivo = c.files[0];
       c.value = '';
-      if (arquivo) aoEscolher(await this.reduzir(arquivo).catch(() => ''));
+      if (arquivo) aoEscolher(await (json ? this.ler(arquivo) : this.reduzir(arquivo)).catch(() => ''));
     };
     document.body.appendChild(c);
     this.campos[id] = c;
   },
+  async ler(arquivo) { return arquivo.size > 1e6 ? '' : arquivo.text(); },
   // Qualquer foto vira um JPEG de até 512 px, em base64. O fundo claro cobre a transparência.
   async reduzir(arquivo) {
     const url = URL.createObjectURL(arquivo), img = new Image();
@@ -78,6 +80,7 @@ static var _contador := 0
 
 var campo: Control
 var ao_escolher := Callable()
+var json := false
 var foco := false
 var _id := ""
 var _ultimo := Rect2()
@@ -101,7 +104,7 @@ func _ready() -> void:
 	_id = "c%d" % _contador
 	if ao_escolher.is_valid():
 		_ao_mudar = JavaScriptBridge.create_callback(func(a: Array) -> void: ao_escolher.call(str(a[0])))
-		ponte().criarArquivo(_id, "Escolher imagem", _ao_mudar)
+		ponte().criarArquivo(_id, "Escolher baralho" if json else "Escolher imagem", json, _ao_mudar)
 		return
 	_ao_mudar = JavaScriptBridge.create_callback(func(a: Array) -> void:
 		campo.text = str(a[0])
