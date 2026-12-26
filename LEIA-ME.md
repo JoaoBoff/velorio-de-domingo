@@ -19,9 +19,13 @@ O nível de cada carta é automático e sai do que acontece nas partidas (`servi
 
 - **Resposta**: sobe quando ganha mais do que a sorte daria. Lendária é a que ganhou pelo menos 3 vezes e quase sempre vence. Se começar a perder, desce.
 - **Pergunta**: sobe quando cartas lendárias são jogadas nela com frequência. Lendária é a que teve carta lendária em pelo menos 3 rodadas e em metade das vezes que saiu.
-- Rodada decidida no sorteio, ou com uma jogada só, não conta vitória nem derrota.
+- Rodada decidida no sorteio, pelo relógio ou com uma jogada só não conta vitória nem derrota.
 
 A contagem vale para todas as salas do servidor e fica em `servidor/dados/fama.json` (ou na pasta da variável `DADOS`). O arquivo não guarda o texto das cartas, só um hash.
+
+## Tempo
+
+Cada jogada (jogar, passar carta, votar ou julgar) tem 20 segundos. Quando o tempo acaba, vale a carta que a pessoa já tinha marcado; se não marcou, o jogo sorteia por ela. Os tempos são `TEMPO_JOGADA` e `TEMPO_ROLETA`, em `servidor/jogo.js`.
 
 ## Rodar no PC
 

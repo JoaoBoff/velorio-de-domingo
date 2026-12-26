@@ -62,6 +62,9 @@ var _envios: Array[String] = []
 var _tentativas := {}
 var _enviando := false
 var _pendente := false
+# Tempo da jogada, no relógio deste aparelho.
+var _prazo := 0
+var _tempo_acabou := true
 
 
 func _ready() -> void:
@@ -111,6 +114,9 @@ func _ready() -> void:
 func _process(_d: float) -> void:
 	if aviso.visible and Time.get_ticks_msec() > _aviso_ate:
 		aviso.visible = false
+	if not _tempo_acabou and Time.get_ticks_msec() >= _prazo:
+		_tempo_acabou = true
+		_ao_acabar_tempo()
 	_mover_etiquetas()
 
 
@@ -168,6 +174,8 @@ func _ao_receber(m: Dictionary) -> void:
 		"estado":
 			var antes: Dictionary = estado
 			estado = m
+			_prazo = Time.get_ticks_msec() + int(m.resta)
+			_tempo_acabou = int(m.resta) <= 0
 			if antes.get("rodada") != m.rodada or antes.get("fase") != m.fase:
 				selecao.clear()
 			if tela == "editor":
@@ -1031,15 +1039,43 @@ func _faixa_regra() -> Control:
 	return p
 
 
+func _estou_pronto() -> bool:
+	return estado.jogadores.any(func(j: Dictionary) -> bool: return j.id == estado.eu and j.pronto)
+
+
+## Se é a minha vez de escolher algo nesta fase.
+func _falto_eu() -> bool:
+	match estado.fase:
+		"passando", "votando": return not _estou_pronto()
+		"jogando": return estado.eu != estado.juiz and not _estou_pronto()
+		"julgando": return estado.eu == estado.juiz
+	return false
+
+
+## Manda ao servidor o que está marcado. Devolve false se a escolha está incompleta.
+func _confirmar() -> bool:
+	if selecao.size() != (int(estado.lacunas) if estado.fase == "jogando" else 1):
+		return false
+	match estado.fase:
+		"passando": rede.enviar({"t": "passar", "id": selecao[0]})
+		"votando": rede.enviar({"t": "votar", "indice": selecao[0]})
+		"jogando": rede.enviar({"t": "jogar", "ids": selecao})
+		"julgando": rede.enviar({"t": "escolher", "indice": selecao[0]})
+	return true
+
+
+## Se a carta já está marcada, vale ela. Senão, o servidor escolhe.
+func _ao_acabar_tempo() -> void:
+	if tela == "sala" and not estado.is_empty() and _falto_eu() and not _confirmar():
+		_avisar("O tempo acabou. O jogo escolhe por ti.")
+
+
 func _tela_jogo(m: Control) -> void:
 	var fase: String = estado.fase
 	var dono: bool = estado.eu == estado.dono
 	var juiz: bool = estado.eu == estado.juiz
 	var n := int(estado.lacunas)
-	var pronto := false
-	for j in estado.jogadores:
-		if j.id == estado.eu:
-			pronto = j.pronto
+	var pronto := _estou_pronto()
 
 	var titulo := ""
 	match fase:
@@ -1130,6 +1166,10 @@ func _tela_jogo(m: Control) -> void:
 			var minha := _etiqueta(j)
 			minha.size_flags_vertical = SIZE_SHRINK_CENTER
 			l.add_child(minha)
+	if fase in ["passando", "jogando", "votando", "julgando"]:
+		var relogio := Relogio.new(_prazo)
+		relogio.size_flags_vertical = SIZE_SHRINK_CENTER
+		l.add_child(relogio)
 	var recado := _texto(titulo, 19 if retrato else 26, PAPEL, true)
 	recado.size_flags_horizontal = SIZE_EXPAND_FILL
 	recado.size_flags_vertical = SIZE_SHRINK_CENTER
@@ -1141,17 +1181,15 @@ func _tela_jogo(m: Control) -> void:
 	if retrato:
 		acoes = _linha(10)
 	acoes.add_child(sair)
-	if dono and fase in ["passando", "jogando", "votando", "julgando"]:
-		acoes.add_child(_botao("Pular espera", func() -> void: rede.enviar({"t": "pular"}), false))
 	var acao: Button
 	if fase == "passando" and not pronto:
-		acao = _botao("Passar carta", func() -> void: rede.enviar({"t": "passar", "id": selecao[0]}), true, selecao.size() == 1)
+		acao = _botao("Passar carta", _confirmar, true, selecao.size() == 1)
 	elif fase == "votando" and not pronto:
-		acao = _botao("Votar nessa", func() -> void: rede.enviar({"t": "votar", "indice": selecao[0]}), true, selecao.size() == 1)
+		acao = _botao("Votar nessa", _confirmar, true, selecao.size() == 1)
 	elif fase == "jogando" and not pronto:
-		acao = _botao("Jogar", func() -> void: rede.enviar({"t": "jogar", "ids": selecao}), true, selecao.size() == n)
+		acao = _botao("Jogar", _confirmar, true, selecao.size() == n)
 	elif fase == "julgando" and juiz:
-		acao = _botao("Essa venceu", func() -> void: rede.enviar({"t": "escolher", "indice": selecao[0]}), true, selecao.size() == 1)
+		acao = _botao("Essa venceu", _confirmar, true, selecao.size() == 1)
 	elif fase == "resultado" and (juiz or dono):
 		acao = _botao("Próxima rodada", func() -> void: rede.enviar({"t": "proxima"}))
 	elif fase == "fim" and dono:
