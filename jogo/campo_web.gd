@@ -12,8 +12,8 @@ window.velorio = {
     const c = document.createElement('input');
     Object.assign(c, { type: 'text', value: valor, placeholder: dica, maxLength: max, autocomplete: 'off', enterKeyHint: envia ? 'send' : 'done' });
     c.setAttribute('aria-label', dica);
-    c.style.cssText = 'position:fixed;box-sizing:border-box;margin:0;border:3px solid transparent;outline:none;background:#fbf1dc;color:#1d1216;font-family:Georgia,serif;font-weight:600;z-index:5';
-    c.onfocus = () => c.style.borderColor = '#f5b82e';
+    c.style.cssText = 'position:fixed;box-sizing:border-box;margin:0;border:3px solid transparent;outline:none;background:#e3e9eb;color:#1f1a20;font-family:Alegreya,"Trebuchet MS",sans-serif;font-weight:700;z-index:5';
+    c.onfocus = () => c.style.borderColor = '#ffc233';
     c.onblur = () => c.style.borderColor = 'transparent';
     c.oninput = () => aoMudar(c.value);
     c.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.isComposing) aoEnviar(c.value); };
@@ -54,7 +54,7 @@ window.velorio = {
       const e = Math.min(1, 512 / Math.max(img.naturalWidth, img.naturalHeight)), k = document.createElement('canvas');
       k.width = Math.max(1, Math.round(img.naturalWidth * e)); k.height = Math.max(1, Math.round(img.naturalHeight * e));
       const x = k.getContext('2d');
-      x.fillStyle = '#fbf1dc'; x.fillRect(0, 0, k.width, k.height);
+      x.fillStyle = '#fbfaf6'; x.fillRect(0, 0, k.width, k.height);
       x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, k.width, k.height);
       let q = 0.85, dados;
       do { dados = k.toDataURL('image/jpeg', q).split(',')[1]; q -= 0.15; } while (dados.length > 190000 && q > 0.2);
@@ -66,7 +66,7 @@ window.velorio = {
     const r = k.getBoundingClientRect(), e = r.width / k.width;
     s.left = r.left + x * e + 'px'; s.top = r.top + y * e + 'px';
     s.width = w * e + 'px'; s.height = h * e + 'px';
-    s.fontSize = Math.max(16, fonte * e) + 'px'; s.padding = '0 ' + 9 * e + 'px'; s.borderRadius = 8 * e + 'px';
+    s.fontSize = Math.max(16, fonte * e) + 'px'; s.padding = '0 ' + 9 * e + 'px'; s.borderRadius = 12 * e + 'px';
   },
   tirar(id) { this.campos[id]?.remove(); delete this.campos[id]; },
   digitando() { return document.activeElement?.type === 'text'; }
@@ -88,6 +88,9 @@ var _ao_enviar: JavaScriptObject
 static func ponte() -> JavaScriptObject:
 	if _ponte == null:
 		JavaScriptBridge.eval(JS, true)
+		# A mesma letra do jogo dentro do <input>.
+		var letra: FontFile = load("res://fontes/alegreya-sans.woff2")
+		JavaScriptBridge.eval("new FontFace('Alegreya', 'url(data:font/woff2;base64,%s)').load().then(f => document.fonts.add(f)).catch(() => {})" % Marshalls.raw_to_base64(letra.data), true)
 		_ponte = JavaScriptBridge.get_interface("velorio")
 	return _ponte
 
