@@ -33,3 +33,5 @@ Exporta de novo (preset "Web"), que grava em `servidor/public`:
 5. Mantém **uma réplica só**: as salas ficam na memória do servidor. Um novo deploy encerra as partidas em andamento.
 
 Não há banco de dados. As cartas de cada pessoa ficam guardadas no navegador dela.
+
+As cartas de resposta podem ter imagem. O navegador reduz a foto para um JPEG de até 512 px e guarda junto com as cartas. Ao entrar numa sala, ele envia as imagens ao servidor, que as mantém só na memória, enquanto a sala existir (até 60 por pessoa, 150 KB cada, 256 MB no total).

@@ -6,6 +6,9 @@ export const MIN_JOGADORES = 3;
 export const MAX_JOGADORES = 10;
 export const MAX_CARTAS = 200;
 export const MAX_TEXTO = 140;
+export const MAX_IMAGENS = 60; // por pessoa
+export const MAX_IMAGENS_SALA = MAX_IMAGENS * MAX_JOGADORES;
+const ESPERA_IMAGENS = 15_000;
 
 export class ErroDeJogo extends Error {}
 const falha = (msg) => { throw new ErroDeJogo(msg); };
@@ -25,6 +28,19 @@ const limpar = (v, max) =>
 const limparLista = (lista) =>
   [...new Set((Array.isArray(lista) ? lista : []).slice(0, MAX_CARTAS).map((t) => limpar(t, MAX_TEXTO)).filter(Boolean))];
 
+const chave = (c) => `${c.imagem ?? ''}|${c.texto}`;
+const semRepetir = (cartas) => [...new Map(cartas.map((c) => [chave(c), c])).values()];
+
+// Resposta: só texto, ou { texto, imagem }, onde imagem é o hash do arquivo. O texto pode faltar se houver imagem.
+const limparRespostas = (lista) => {
+  let imagens = 0;
+  return semRepetir((Array.isArray(lista) ? lista : []).slice(0, MAX_CARTAS).map((r) => {
+    const texto = limpar(typeof r === 'string' ? r : r?.texto, MAX_TEXTO);
+    const comImagem = typeof r?.imagem === 'string' && /^[0-9a-f]{64}$/.test(r.imagem) && ++imagens <= MAX_IMAGENS;
+    return comImagem ? { texto, imagem: r.imagem } : { texto };
+  }).filter((c) => c.texto || c.imagem));
+};
+
 export const normalizarPergunta = (t) => t.replace(/_{2,}/g, '____');
 export const lacunas = (t) => Math.min(3, Math.max(1, (t.match(/____/g) || []).length));
 
@@ -36,6 +52,8 @@ export class Sala {
     this.dono = null;
     this.config = { meta: 5, baralho: 'misturado' };
     this.proximoId = 1;
+    this.imagens = new Map(); // hash -> bytes do JPEG
+    this.prazoImagens = 0;
     this.zerar();
   }
 
@@ -100,6 +118,7 @@ export class Sala {
       this.jogadas.delete(id);
       this.ordem = this.ordem.filter((x) => x !== id);
     }
+    this.limparImagens();
     if (this.dono === id) this.passarDono();
     if (eraJuiz) {
       // O próximo da fila herda a vez.
@@ -118,7 +137,26 @@ export class Sala {
   definirCartas(id, perguntas, respostas) {
     const j = this.achar(id);
     j.perguntas = limparLista(perguntas).map(normalizarPergunta);
-    j.respostas = limparLista(respostas);
+    j.respostas = limparRespostas(respostas);
+    this.limparImagens();
+    if (this.imagensQueFaltam(j).length) this.prazoImagens = Date.now() + ESPERA_IMAGENS;
+  }
+
+  imagensQueFaltam(j) {
+    return [...new Set(j.respostas.map((c) => c.imagem).filter((i) => i && !this.imagens.has(i)))];
+  }
+
+  guardarImagem(id, hash, bytes) {
+    if (!this.imagensQueFaltam(this.achar(id)).includes(hash)) falha('Essa imagem não é de nenhuma carta tua.');
+    if (this.imagens.size >= MAX_IMAGENS_SALA) falha('A sala já tem imagens demais.');
+    this.imagens.set(hash, bytes);
+  }
+
+  // Durante a partida o baralho ainda pode usar a imagem de uma carta apagada ou de quem saiu.
+  limparImagens() {
+    if (this.fase !== 'lobby') return;
+    const usadas = new Set(this.jogadores.flatMap((j) => j.respostas.map((c) => c.imagem)));
+    for (const hash of this.imagens.keys()) if (!usadas.has(hash)) this.imagens.delete(hash);
   }
 
   configurar(id, { meta, baralho }) {
@@ -133,16 +171,21 @@ export class Sala {
     if (this.fase !== 'lobby') falha('O jogo já começou.');
     const n = this.online().length;
     if (n < MIN_JOGADORES) falha(`Precisa de pelo menos ${MIN_JOGADORES} pessoas.`);
+    const enviando = Date.now() < this.prazoImagens && this.online().find((j) => this.imagensQueFaltam(j).length);
+    if (enviando) falha(`As imagens de ${enviando.nome} ainda estão chegando. Tenta de novo em alguns segundos.`);
     const nossas = this.config.baralho === 'nossas';
-    const junta = (campo) => [...new Set([...(nossas ? [] : this.base[campo]), ...this.jogadores.flatMap((j) => j[campo])])];
-    const perguntas = junta('perguntas');
-    const respostas = junta('respostas');
+    const perguntas = [...new Set([...(nossas ? [] : this.base.perguntas), ...this.jogadores.flatMap((j) => j.perguntas)])];
+    // Imagem que não chegou a tempo: a carta entra só com o texto, ou fica de fora se não tiver texto.
+    const respostas = semRepetir([
+      ...(nossas ? [] : this.base.respostas.map((texto) => ({ texto }))),
+      ...this.jogadores.flatMap((j) => j.respostas).map((c) => (this.imagens.has(c.imagem) ? c : { texto: c.texto })).filter((c) => c.texto || c.imagem),
+    ]);
     const minimo = n * (MAO + 3);
     if (perguntas.length < 5 || respostas.length < minimo) {
       falha(`Faltam cartas de vocês: precisa de 5 perguntas e ${minimo} respostas (tem ${perguntas.length} e ${respostas.length}).`);
     }
     this.zerar();
-    this.monte = embaralhar(respostas.map((texto, i) => ({ id: i + 1, texto })));
+    this.monte = embaralhar(respostas.map((c, i) => ({ id: i + 1, ...c })));
     this.descarte = [];
     this.todasPerguntas = perguntas;
     this.montePerguntas = embaralhar(perguntas);
@@ -238,6 +281,7 @@ export class Sala {
     if (this.fase !== 'fim') return;
     this.jogadores = this.jogadores.filter((j) => j.online);
     this.zerar();
+    this.limparImagens();
   }
 
   // Cada pessoa recebe só o que pode ver: ninguém recebe a mão dos outros,
@@ -257,7 +301,7 @@ export class Sala {
       mao: eu.mao,
       jogadas: this.fase === 'julgando' || revelado
         ? this.ordem.filter((a) => this.jogadas.has(a)).map((a) => ({
-            textos: this.jogadas.get(a).map((c) => c.texto),
+            cartas: this.jogadas.get(a).map(({ texto, imagem }) => ({ texto, imagem })),
             ...(revelado && { autor: this.achar(a)?.nome ?? 'Quem saiu', venceu: a === this.vencedor }),
           }))
         : [],

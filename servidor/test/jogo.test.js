@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { WebSocket } from 'ws';
 import { Sala, lacunas, MAO } from '../jogo.js';
 import { criarServidor } from '../server.js';
@@ -79,6 +80,28 @@ test('cartas próprias entram; modo só nossas exige quantidade', () => {
   assert.ok(s.todasPerguntas.includes('Teste ____ aqui'));
 });
 
+test('imagem: só entra no jogo depois de chegar, e some quando ninguém usa', () => {
+  const [a, b] = ['a'.repeat(64), 'b'.repeat(64)];
+  const s = montar(3);
+  s.definirCartas(1, [], ['só texto', { texto: 'com foto', imagem: a }, { texto: '', imagem: b }, { texto: 'inválida', imagem: '../x' }, { texto: '' }, null]);
+  assert.deepEqual(s.achar(1).respostas, [{ texto: 'só texto' }, { texto: 'com foto', imagem: a }, { texto: '', imagem: b }, { texto: 'inválida' }]);
+  assert.deepEqual(s.imagensQueFaltam(s.achar(1)), [a, b]);
+  assert.throws(() => s.guardarImagem(2, a, Buffer.from('x')), /não é de nenhuma carta/);
+  assert.throws(() => s.iniciar(1), /ainda estão chegando/);
+  s.guardarImagem(1, a, Buffer.from('x'));
+  s.prazoImagens = 0;
+  s.iniciar(1);
+  const todas = [...s.monte, ...s.jogadores.flatMap((j) => j.mao)];
+  assert.equal(todas.length, baralho.respostas.length + 3);
+  assert.equal(todas.find((c) => c.texto === 'com foto').imagem, a);
+  assert.ok(todas.every((c) => c.texto || c.imagem));
+  s.sair(1);
+  assert.ok(s.imagens.has(a), 'a carta continua no baralho');
+  s.fase = 'fim';
+  s.denovo(s.dono);
+  assert.equal(s.imagens.size, 0);
+});
+
 test('juiz sai ou cai: rodada anulada, cartas voltam, jogo segue', () => {
   for (const modo of ['sai', 'cai']) {
     const s = montar(4);
@@ -145,5 +168,37 @@ test('pela rede: criar, entrar, jogar até o fim e reconectar', { timeout: 20_00
   a.ws.send(JSON.stringify({ t: 'iniciar' }));
   const e = await fim;
   assert.ok(e.jogadores.some((j) => j.pontos === 3));
+  srv.encerrar();
+});
+
+test('pela rede: enviar e baixar imagem', async () => {
+  const srv = criarServidor({ pasta: 'nao-existe' });
+  await new Promise((r) => srv.listen(0, r));
+  const base = `127.0.0.1:${srv.address().port}`;
+  const ws = new WebSocket(`ws://${base}/ws`);
+  const receber = (t) => new Promise((ok) => ws.on('message', (d) => { const m = JSON.parse(d); if (m.t === t) ok(m); }));
+  const entrou = receber('entrou');
+  await new Promise((r) => ws.on('open', r));
+  ws.send(JSON.stringify({ t: 'criar', nome: 'Ana' }));
+  const { codigo, token } = await entrou;
+
+  const jpeg = (lado) => Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, lado >> 8, lado & 255, lado >> 8, lado & 255, 1, 1, 0x11, 0, 0xff, 0xd9]);
+  const hash = createHash('sha256').update(jpeg(512)).digest('hex');
+  const faltam = receber('faltam');
+  ws.send(JSON.stringify({ t: 'cartas', perguntas: [], respostas: [{ texto: '', imagem: hash }] }));
+  assert.deepEqual((await faltam).ids, [hash]);
+
+  const mandar = async (body, h = {}) => (await fetch(`http://${base}/imagens`, { method: 'POST', body, headers: { 'x-sala': codigo, 'x-token': token, ...h } }).catch(() => ({ status: 413 }))).status;
+  assert.equal(await mandar(jpeg(512), { 'x-token': 'outro' }), 403);
+  assert.equal(await mandar(Buffer.from('<svg onload=alert(1)>')), 415);
+  assert.equal(await mandar(jpeg(20000)), 415);
+  assert.equal(await mandar(jpeg(300)), 409);
+  assert.equal(await mandar(Buffer.alloc(400 * 1024)), 413);
+  const url = `http://${base}/imagens/${codigo}/${hash}.jpg`;
+  assert.equal((await fetch(url)).status, 404);
+  assert.equal(await mandar(jpeg(512)), 204);
+  const r = await fetch(url);
+  assert.equal(r.headers.get('content-type'), 'image/jpeg');
+  assert.deepEqual(Buffer.from(await r.arrayBuffer()), jpeg(512));
   srv.encerrar();
 });

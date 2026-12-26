@@ -12,6 +12,20 @@ const baralho = JSON.parse(fs.readFileSync(path.join(AQUI, 'baralho.json'), 'utf
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml' };
 const LETRAS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const MAX_SALAS = 300;
+const MAX_IMAGEM = 150 * 1024;
+const MAX_LADO = 1024;
+const MAX_MEMORIA_IMAGENS = 256 * 1024 * 1024;
+
+// Lê largura e altura do cabeçalho do JPEG. Devolve null se não for um JPEG.
+function medirJpeg(b) {
+  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return null;
+  for (let i = 2; i + 9 <= b.length && b[i] === 0xff;) {
+    const m = b[i + 1];
+    if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return { altura: b.readUInt16BE(i + 5), largura: b.readUInt16BE(i + 7) };
+    i += 2 + b.readUInt16BE(i + 2);
+  }
+  return null;
+}
 
 // Os arquivos ficam em memória, já comprimidos: o wasm cai de ~32 MB para menos de 10.
 function carregarArquivos(pasta) {
@@ -35,8 +49,51 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
   const arquivos = carregarArquivos(pasta);
   const salas = new Map();
 
+  const memoriaImagens = () => {
+    let total = 0;
+    for (const s of salas.values()) for (const b of s.imagens.values()) total += b.length;
+    return total;
+  };
+
+  // O cliente manda o JPEG já reduzido; o nome da imagem é o hash do conteúdo.
+  function receberImagem(req, res) {
+    const responder = (status, msg) => { if (!res.headersSent) res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' }).end(msg); };
+    const token = req.headers['x-token'];
+    const sala = salas.get(req.headers['x-sala']);
+    const jogador = sala?.jogadores.find((j) => j.token === token);
+    if (!jogador) { req.resume(); return responder(403, 'Entra na sala primeiro.'); }
+    const partes = [];
+    let tamanho = 0;
+    req.on('error', () => {});
+    req.on('data', (d) => {
+      tamanho += d.length;
+      if (tamanho <= MAX_IMAGEM) partes.push(d);
+      else { responder(413, 'Imagem grande demais.'); req.destroy(); }
+    });
+    req.on('end', () => {
+      const corpo = Buffer.concat(partes);
+      const m = medirJpeg(corpo);
+      if (!m || !m.largura || !m.altura || m.largura > MAX_LADO || m.altura > MAX_LADO) return responder(415, 'Isso não é uma imagem que eu aceito.');
+      if (memoriaImagens() + corpo.length > MAX_MEMORIA_IMAGENS) return responder(507, 'O servidor está cheio de imagens.');
+      try {
+        if (!sala.achar(jogador.id)) return responder(403, 'Entra na sala primeiro.');
+        sala.guardarImagem(jogador.id, createHash('sha256').update(corpo).digest('hex'), corpo);
+        responder(204);
+      } catch (e) {
+        if (!(e instanceof ErroDeJogo)) console.error(e);
+        responder(e instanceof ErroDeJogo ? 409 : 500, e instanceof ErroDeJogo ? e.message : 'Deu ruim no servidor.');
+      }
+    });
+  }
+
   const servidor = http.createServer((req, res) => {
     const rota = req.url.split('?')[0];
+    if (rota === '/imagens' && req.method === 'POST') return receberImagem(req, res);
+    const [, codigo, hash] = rota.match(/^\/imagens\/([A-Z]{4})\/([0-9a-f]{64})\.jpg$/) ?? [];
+    const imagem = salas.get(codigo)?.imagens.get(hash);
+    if (imagem && req.method === 'GET') {
+      return res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': imagem.length, 'cache-control': 'private, max-age=86400, immutable', 'x-content-type-options': 'nosniff' }).end(imagem);
+    }
     if (rota === '/saude') return res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
     const a = arquivos.get(rota === '/' ? '/index.html' : rota);
     if (!a || !['GET', 'HEAD'].includes(req.method)) return res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Não achei.');
@@ -116,7 +173,12 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     const { sala, id } = ws;
     if (!sala) return;
     switch (m.t) {
-      case 'cartas': sala.definirCartas(id, m.perguntas, m.respostas); break;
+      case 'cartas': {
+        sala.definirCartas(id, m.perguntas, m.respostas);
+        const ids = sala.imagensQueFaltam(sala.achar(id));
+        if (ids.length) enviar(ws, { t: 'faltam', ids });
+        break;
+      }
       case 'config': sala.configurar(id, m); break;
       case 'iniciar': sala.iniciar(id); break;
       case 'jogar': sala.jogar(id, m.ids); break;

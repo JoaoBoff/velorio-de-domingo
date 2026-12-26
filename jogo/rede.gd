@@ -24,6 +24,11 @@ func url() -> String:
 	return u if u != "" else "ws://127.0.0.1:3000/ws"
 
 
+## Endereço HTTP do mesmo servidor, por onde passam as imagens.
+func url_http() -> String:
+	return "http" + url().trim_prefix("ws").trim_suffix("/ws")
+
+
 func _conectar() -> void:
 	_ws = WebSocketPeer.new()
 	_ws.inbound_buffer_size = 1 << 18
