@@ -1,6 +1,6 @@
 shader_type spatial;
 // Um lado de uma carta. tipo 0: verso, 1: papel com o texto da textura, 2: papel com riscos.
-#include "res://sombreadores/sol.gdshaderinc"
+#include "res://sombreadores/luz.gdshaderinc"
 uniform int tipo = 0;
 uniform vec3 cor : source_color = vec3(0.86, 0.20, 0.12);
 uniform sampler2D face : source_color, filter_linear_mipmap_anisotropic;
@@ -35,9 +35,9 @@ void fragment() {
 	EMISSION = vec3(1.0, 0.72, 0.18) * c * brilho;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.1;
-	sol = mix(1.0, sol_nas_folhas(mundo, TIME), tipo == 1 ? 0.35 : 1.0);
+	facho = luz_do_facho(mundo);
 }
 
 void light() {
-	DIFFUSE_LIGHT += macia(NORMAL, LIGHT) * ATTENUATION * LIGHT_COLOR / PI * sol;
+	DIFFUSE_LIGHT += macia(NORMAL, LIGHT) * ATTENUATION * LIGHT_COLOR / PI * facho;
 }
