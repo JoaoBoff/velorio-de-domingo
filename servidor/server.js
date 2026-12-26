@@ -45,7 +45,7 @@ function carregarArquivos(pasta) {
   return mapa;
 }
 
-export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, pasta = path.join(AQUI, 'public') } = {}) {
+export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, folga = 1_000, pasta = path.join(AQUI, 'public') } = {}) {
   const arquivos = carregarArquivos(pasta);
   const salas = new Map();
 
@@ -113,6 +113,9 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     clearTimeout(sala.relogio);
     if (sala.fase === 'resultado') {
       sala.relogio = setTimeout(() => { sala.proxima(); difundir(sala); }, pausaResultado).unref();
+    } else if (sala.emRodada() && sala.conexoes.size) {
+      // A folga deixa chegar a jogada que o cliente manda quando o relógio dele zera.
+      sala.relogio = setTimeout(() => { sala.esgotar(); difundir(sala); }, Math.max(0, sala.prazo + folga - Date.now())).unref();
     }
     clearTimeout(sala.faxina);
     if (!sala.conexoes.size) sala.faxina = setTimeout(() => { clearTimeout(sala.relogio); salas.delete(sala.codigo); }, vidaSalaVazia).unref();
@@ -124,6 +127,8 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     do codigo = Array.from({ length: 4 }, () => LETRAS[randomInt(LETRAS.length)]).join(''); while (salas.has(codigo));
     const sala = new Sala(codigo, baralho);
     sala.conexoes = new Map();
+    if (tempoJogada !== undefined) sala.tempoJogada = tempoJogada;
+    if (tempoRoleta !== undefined) sala.tempoRoleta = tempoRoleta;
     salas.set(codigo, sala);
     return sala;
   }
@@ -186,7 +191,6 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
       case 'votar': sala.votar(id, m.indice); break;
       case 'escolher': sala.escolher(id, m.indice); break;
       case 'proxima': sala.proxima(id); break;
-      case 'pular': sala.pular(id); break;
       case 'denovo': sala.denovo(id); break;
       case 'sair': return soltar(ws, true);
       default: return;
