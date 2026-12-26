@@ -2,13 +2,13 @@
 
 importer="font_data_dynamic"
 type="FontFile"
-uid="uid://bbnmo4odiy3el"
-path="res://.godot/imported/bitter.woff2-303dd2f79703cb3b8c5d8d94fe0c3364.fontdata"
+uid="uid://3gbcvehrcho2"
+path="res://.godot/imported/alegreya-sans-extra.woff2-00df9a0f8327c0aa0c1275401b3030c1.fontdata"
 
 [deps]
 
-source_file="res://fontes/bitter.woff2"
-dest_files=["res://.godot/imported/bitter.woff2-303dd2f79703cb3b8c5d8d94fe0c3364.fontdata"]
+source_file="res://fontes/alegreya-sans-extra.woff2"
+dest_files=["res://.godot/imported/alegreya-sans-extra.woff2-00df9a0f8327c0aa0c1275401b3030c1.fontdata"]
 
 [params]
 

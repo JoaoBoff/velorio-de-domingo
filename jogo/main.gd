@@ -1,18 +1,19 @@
 extends Control
 ## Cliente do Velório de Domingo. O servidor manda o estado; aqui só se desenha.
 
-const FUNDO := Color("0e332a")
-const FUNDO_CLARO := Color("1b4a3d")
-const TINTA := Color("1d1216")
-const PAPEL := Color("fbf1dc")
-const CERVEJA := Color("f5b82e")
-const BRASA := Color("c8352b")
-const APAGADO := Color("a9c2b6")
+const TINTA := Color("1f1a20")
+const PAPEL := Color("fbfaf6")
+const CAMPO := Color("e3e9eb")
+const CERVEJA := Color("ffc233")
+const BRASA := Color("c2402a")
+const AZUL := Color("285a86")
+const APAGADO := Color("6d6a72")
 const ARQUIVO := "user://cartas.json"
 const PASTA_IMAGENS := "user://imagens/"
 const MAX_TEXTO := 140
 const MAX_IMAGENS := 60
-const FONTE_TITULO := preload("res://fontes/alfa.woff2")
+const FONTE_TITULO := preload("res://fontes/sansita.woff2")
+const FONTE_CARTA := preload("res://fontes/alegreya-sans-extra.woff2")
 
 var rede: Rede
 var tela := "inicio"
@@ -31,8 +32,12 @@ var conectado := false
 var retrato := false
 var _largura := 0.0
 
+var mesa: Mesa
+var etiquetas: Control
 var palco: MarginContainer
 var aviso: Label
+## Cartas que já estavam levantadas, para só animar as que mudaram.
+var _altas := {}
 var rolagem: ScrollContainer
 var roleta: Roleta
 var _aviso_ate := 0.0
@@ -53,24 +58,29 @@ var _pendente := false
 
 func _ready() -> void:
 	_carregar()
-	var fundo := ColorRect.new()
-	fundo.color = FUNDO
-	fundo.set_anchors_preset(PRESET_FULL_RECT)
-	add_child(fundo)
+	mouse_filter = MOUSE_FILTER_IGNORE
+	mesa = Mesa.new()
+	mesa.fonte_letreiro = FONTE_TITULO
+	mesa.fazer_face = func(dados: Variant, pergunta: bool) -> Control: return _face(dados, pergunta, Mesa.FACE)
+	add_child(mesa)
+	etiquetas = Control.new()
+	etiquetas.set_anchors_preset(PRESET_FULL_RECT)
+	etiquetas.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(etiquetas)
 	palco = MarginContainer.new()
 	palco.set_anchors_preset(PRESET_FULL_RECT)
+	palco.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(palco)
 	aviso = Label.new()
-	aviso.set_anchors_and_offsets_preset(PRESET_BOTTOM_WIDE)
-	aviso.offset_top = -120
-	aviso.offset_bottom = -76
-	aviso.offset_left = 16
-	aviso.offset_right = -16
-	aviso.grow_vertical = GROW_DIRECTION_BEGIN
+	aviso.custom_minimum_size.x = 380
+	aviso.set_anchors_and_offsets_preset(PRESET_CENTER_TOP)
+	aviso.offset_top = 14
+	aviso.grow_horizontal = GROW_DIRECTION_BOTH
 	aviso.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	aviso.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	aviso.add_theme_stylebox_override("normal", _caixa(BRASA, 8, 12))
+	aviso.add_theme_stylebox_override("normal", _caixa(BRASA, 14, 12))
 	aviso.add_theme_color_override("font_color", PAPEL)
+	aviso.add_theme_font_size_override("font_size", 18)
 	aviso.mouse_filter = MOUSE_FILTER_IGNORE
 	aviso.visible = false
 	add_child(aviso)
@@ -93,6 +103,7 @@ func _ready() -> void:
 func _process(_d: float) -> void:
 	if aviso.visible and Time.get_ticks_msec() > _aviso_ate:
 		aviso.visible = false
+	_mover_etiquetas()
 
 
 func _ajustar() -> void:
@@ -103,8 +114,11 @@ func _ajustar() -> void:
 	_largura = t.x
 	var novo := t.x < t.y
 	get_window().content_scale_size = Vector2i(430, 760) if novo else Vector2i(1100, 680)
+	# Em telas muito densas o 3D não precisa de todos os pixels; o texto continua nítido.
+	get_viewport().scaling_3d_scale = clampf(sqrt(1600000.0 / maxf(1.0, t.x * t.y)), 0.5, 1.0)
 	if novo != retrato:
 		retrato = novo
+		mesa.ajustar(retrato)
 		_redesenhar()
 
 
@@ -266,24 +280,19 @@ func _criar_textura(id: String, bytes: PackedByteArray) -> bool:
 	return true
 
 
-## Imagem na proporção original, na largura da carta e com altura limitada.
-func _imagem(id: String, altura_max: float) -> TextureRect:
+## Imagem na proporção original, no espaço que a carta der.
+func _imagem(id: String) -> TextureRect:
 	var r := TextureRect.new()
 	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	r.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	r.mouse_filter = MOUSE_FILTER_IGNORE
 	r.size_flags_horizontal = SIZE_EXPAND_FILL
-	r.custom_minimum_size.y = minf(90, altura_max)
-	var ajustar := func() -> void:
-		if r.texture and r.size.x > 0:
-			r.custom_minimum_size.y = minf(altura_max, r.size.x * r.texture.get_height() / r.texture.get_width())
-	r.resized.connect(ajustar, CONNECT_DEFERRED)
-	r.set_meta("ajustar", ajustar)
+	r.size_flags_vertical = SIZE_EXPAND_FILL
 	if _texturas.has(id) or _criar_textura(id, FileAccess.get_file_as_bytes(_arquivo_imagem(id)) if FileAccess.file_exists(_arquivo_imagem(id)) else PackedByteArray()):
 		r.texture = _texturas[id]
 		return r
-	var l := _texto("Carregando imagem...", 14, Color(TINTA, 0.6))
+	var l := _texto("Carregando imagem...", 14, APAGADO)
 	l.set_anchors_preset(PRESET_FULL_RECT)
 	r.add_child(l)
 	_baixar_imagem(id, r)
@@ -315,23 +324,18 @@ func _imagem_chegou(id: String, ok: bool) -> void:
 		if ok:
 			r.get_child(0).queue_free()
 			r.texture = _texturas[id]
-			r.get_meta("ajustar").call()
 		else:
 			r.get_child(0).text = "A imagem não carregou."
+	mesa.atualizar_faces()
 
 
 # --- Peças de interface ---------------------------------------------------
 
-func _caixa(cor: Color, raio := 10, margem := 14, chanfro := false) -> StyleBoxFlat:
-	var s := StyleBoxFlat.new()
-	s.bg_color = cor
-	s.set_corner_radius_all(raio)
-	s.corner_detail = 1 if chanfro else 6
-	s.set_content_margin_all(margem)
-	return s
+func _caixa(cor: Color, raio := 14.0, margem := 14.0) -> Recorte:
+	return Recorte.novo(cor, raio, margem)
 
 
-func _texto(t: String, tam := 17, cor := PAPEL, titulo := false) -> Label:
+func _texto(t: String, tam := 18, cor := TINTA, titulo := false) -> Label:
 	var l := Label.new()
 	l.text = t
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -348,24 +352,24 @@ func _botao(t: String, acao: Callable, forte := true, ativo := true) -> Button:
 	b.disabled = not ativo
 	b.custom_minimum_size.y = 50
 	b.focus_mode = FOCUS_NONE
-	b.add_theme_font_size_override("font_size", 18)
-	var cor := CERVEJA if forte else FUNDO_CLARO
+	b.add_theme_font_override("font", FONTE_CARTA)
+	b.add_theme_font_size_override("font_size", 19)
+	var cor := CERVEJA if forte else TINTA
 	var tinta := TINTA if forte else PAPEL
 	for e in ["normal", "hover", "pressed", "disabled"]:
-		var s := _caixa(cor, 8, 12)
-		s.border_width_bottom = 4
-		s.border_color = cor.darkened(0.35)
+		var s := _caixa(cor, 18, 12)
+		s.content_margin_left = 18
+		s.content_margin_right = 18
 		if e == "hover":
-			s.bg_color = cor.lightened(0.12)
+			s.cor = cor.lightened(0.25 if forte else 0.14)
 		elif e == "pressed":
-			s.border_width_bottom = 0
-			s.border_width_top = 4
-			s.border_color = FUNDO
+			s.cor = cor.darkened(0.12)
+			s.sombra = 0.0
 		elif e == "disabled":
-			s.bg_color = FUNDO_CLARO
-			s.border_color = FUNDO_CLARO
+			s.cor = Color("cfd3d4")
+			s.sombra = 0.0
 		b.add_theme_stylebox_override(e, s)
-	for c in ["font_color", "font_hover_color", "font_pressed_color"]:
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
 		b.add_theme_color_override(c, tinta)
 	b.add_theme_color_override("font_disabled_color", APAGADO)
 	b.pressed.connect(acao)
@@ -378,12 +382,13 @@ func _campo(valor: String, dica: String, maximo: int, mudou: Callable, foco := f
 	c.placeholder_text = dica
 	c.max_length = maximo
 	c.custom_minimum_size.y = 50
-	c.add_theme_font_size_override("font_size", 18)
-	c.add_theme_stylebox_override("normal", _caixa(PAPEL, 8, 12))
-	c.add_theme_stylebox_override("read_only", _caixa(PAPEL, 8, 12))
-	var borda := _caixa(Color.TRANSPARENT, 8, 12)
-	borda.set_border_width_all(3)
-	borda.border_color = CERVEJA
+	c.add_theme_font_size_override("font_size", 19)
+	var fundo := Recorte.novo(CAMPO, 12, 12, 0.0, 0.0)
+	c.add_theme_stylebox_override("normal", fundo)
+	c.add_theme_stylebox_override("read_only", fundo)
+	var borda := Recorte.novo(Color.TRANSPARENT, 12, 12, 0.0, 0.0)
+	borda.contorno = CERVEJA
+	borda.grossura = 3.0
 	c.add_theme_stylebox_override("focus", borda)
 	for n in ["font_color", "font_uneditable_color", "caret_color"]:
 		c.add_theme_color_override(n, TINTA)
@@ -430,74 +435,185 @@ func _rolar(filho: Control) -> ScrollContainer:
 	return s
 
 
-## Carta de pergunta: preta, com os cantos cortados como tampa de caixão.
-func _carta_pergunta(t: String, tam := 23) -> PanelContainer:
+## Folha de papel que segura os controles por cima da cena.
+func _folha(sep := 12, cor := PAPEL) -> Array:
 	var p := PanelContainer.new()
-	var s := _caixa(TINTA, 24, 24, true)
-	s.set_border_width_all(2)
-	s.border_color = CERVEJA
+	p.add_theme_stylebox_override("panel", _caixa(cor, 24, 16 if retrato else 22))
+	var v := _coluna(sep)
+	p.add_child(v)
+	return [p, v]
+
+
+func _vao() -> Control:
+	var c := Control.new()
+	c.size_flags_horizontal = SIZE_EXPAND_FILL
+	c.size_flags_vertical = SIZE_EXPAND_FILL
+	c.mouse_filter = MOUSE_FILTER_IGNORE
+	return c
+
+
+## Uma carta escrita, de tamanho fixo. Serve para a mão e para as cartas da mesa 3D.
+func _face(dados: Variant, pergunta: bool, tam: Vector2) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.custom_minimum_size = tam
+	p.clip_contents = true
+	p.mouse_filter = MOUSE_FILTER_IGNORE
+	var s := StyleBoxFlat.new()
+	s.bg_color = TINTA if pergunta else PAPEL
+	s.set_content_margin_all(tam.x * 0.085)
 	p.add_theme_stylebox_override("panel", s)
-	p.size_flags_horizontal = SIZE_EXPAND_FILL
-	var l := _texto(t.replace("____", "______"), tam)
-	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	p.add_child(l)
+	if not pergunta and dados.get("oculta", false):
+		s.bg_color = BRASA
+		p.draw.connect(func() -> void: _margarida(p, p.size / 2, p.size.x * 0.13, PAPEL, CERVEJA))
+		return p
+	var v := _coluna(int(tam.x * 0.04))
+	v.mouse_filter = MOUSE_FILTER_IGNORE
+	p.add_child(v)
+	var t: String = dados.replace("____", "______") if pergunta else dados.texto
+	var id := "" if pergunta else _imagem_de(dados)
+	if id != "":
+		v.add_child(_imagem(id))
+	else:
+		# A mesma margarida do verso, pequena, assina o canto da carta.
+		p.draw.connect(func() -> void: _margarida(p, Vector2(p.size.x * 0.14, p.size.y - p.size.x * 0.14), p.size.x * 0.036, PAPEL if pergunta else BRASA, CERVEJA))
+	if t != "":
+		var letra := _tamanho_da_letra(t, tam.x, id != "")
+		var l := _texto(t, letra, PAPEL if pergunta else TINTA)
+		l.add_theme_font_override("font", FONTE_CARTA)
+		l.add_theme_constant_override("line_spacing", -int(letra * 0.16))
+		v.add_child(l)
 	return p
 
 
-## Carta de resposta. Recebe mais de uma quando a pergunta tem várias lacunas.
-func _carta_resposta(cartas: Array, marca := "", acesa := false, acao := Callable(), altura_max := 260.0) -> PanelContainer:
-	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
-	p.mouse_filter = MOUSE_FILTER_PASS
-	p.custom_minimum_size = Vector2(0, 118)
-	p.size_flags_horizontal = SIZE_EXPAND_FILL
-	p.size_flags_vertical = SIZE_FILL
+func _tamanho_da_letra(t: String, largura: float, com_imagem: bool) -> int:
+	var tam := 23.0
+	if t.length() > 95:
+		tam = 16.0
+	elif t.length() > 55:
+		tam = 18.0
+	elif t.length() > 28:
+		tam = 20.5
+	if com_imagem:
+		tam *= 0.8
+	# A palavra mais comprida precisa caber numa linha.
+	var maior := 1
+	for w in t.split(" "):
+		maior = maxi(maior, w.length())
+	return int(minf(tam * largura / 150.0, largura * 0.83 / (maior * 0.54)))
+
+
+func _margarida(p: Control, c: Vector2, r: float, petala: Color, miolo: Color) -> void:
+	for i in 8:
+		p.draw_circle(c + Vector2.from_angle(TAU * i / 8) * r, r * 0.52, petala, true, -1.0, true)
+	p.draw_circle(c, r * 0.72, miolo, true, -1.0, true)
+
+
+## Carta clicável. Várias cartas juntas são uma jogada só.
+func _carta_viva(chave: Variant, cartas: Array, tam: Vector2, acesa: bool, acao: Callable, marca := "") -> Control:
+	const FOLGA := 26.0
+	var passo := tam.x * 0.93
+	var largura := tam.x + passo * (cartas.size() - 1)
+	var vaga := Control.new()
+	vaga.custom_minimum_size = Vector2(largura, tam.y + FOLGA + 8)
+	vaga.mouse_filter = MOUSE_FILTER_PASS
 	var b := Button.new()
+	b.flat = true
 	b.focus_mode = FOCUS_NONE
 	b.mouse_filter = MOUSE_FILTER_PASS
-	for e in ["normal", "hover", "pressed", "disabled"]:
-		var s := _caixa(CERVEJA if acesa else PAPEL, 8, 14)
-		if e == "hover" and not acesa:
-			s.bg_color = Color.WHITE
-		s.border_width_bottom = 5
-		s.border_color = s.bg_color.darkened(0.25)
-		b.add_theme_stylebox_override(e, s)
-	if acao.is_valid():
-		b.pressed.connect(acao)
-	else:
-		b.disabled = true
-	p.add_child(b)
-
-	var margem := MarginContainer.new()
-	margem.mouse_filter = MOUSE_FILTER_IGNORE
-	for lado in ["left", "right", "top", "bottom"]:
-		margem.add_theme_constant_override("margin_" + lado, 14)
-	var v := _coluna(8)
-	v.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.mouse_filter = MOUSE_FILTER_IGNORE
-	margem.add_child(v)
+	for e in ["normal", "hover", "pressed", "disabled", "focus"]:
+		b.add_theme_stylebox_override(e, StyleBoxEmpty.new())
+	b.size = Vector2(largura, tam.y)
+	b.pivot_offset = Vector2(largura / 2, tam.y)
+	b.disabled = not acao.is_valid()
+	vaga.add_child(b)
+	# Imagem inclinada fica com a borda serrilhada.
+	var inclina := not cartas.any(func(c: Dictionary) -> bool: return _imagem_de(c) != "")
 	for i in cartas.size():
-		var id: String = _imagem_de(cartas[i])
-		var t: String = cartas[i].texto
-		if id != "":
-			v.add_child(_imagem(id, altura_max))
-		if t != "":
-			v.add_child(_texto("+ " + t if i > 0 else t, 14 if t.length() > 80 else 17, TINTA))
-	p.add_child(margem)
+		var papel := PanelContainer.new()
+		papel.mouse_filter = MOUSE_FILTER_IGNORE
+		var f := _face(cartas[i], false, tam)
+		var s := Recorte.novo(f.get_theme_stylebox("panel").bg_color, 13, tam.x * 0.0, 0.7, 0.4)
+		if acesa:
+			s.contorno = CERVEJA
+			s.grossura = 5.0
+		f.get_theme_stylebox("panel").draw_center = false
+		papel.add_theme_stylebox_override("panel", s)
+		papel.add_child(f)
+		papel.position = Vector2(i * passo, 0)
+		papel.size = tam
+		papel.pivot_offset = tam / 2
+		papel.rotation = sin(hash(chave) % 50 + i * 2.0) * 0.012 if inclina else 0.0
+		b.add_child(papel)
 	if marca != "":
-		var frente := Control.new()
-		frente.mouse_filter = MOUSE_FILTER_IGNORE
-		var n := _texto(marca, 20, PAPEL, true)
+		var n := _texto(marca, 21, TINTA, true)
 		n.autowrap_mode = TextServer.AUTOWRAP_OFF
 		n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		n.add_theme_stylebox_override("normal", _caixa(BRASA, 8, 4))
-		n.set_anchors_and_offsets_preset(PRESET_TOP_RIGHT)
-		n.offset_left = -38
-		n.offset_top = 6
-		n.offset_right = -6
-		n.offset_bottom = 40
-		frente.add_child(n)
-		p.add_child(frente)
+		n.add_theme_stylebox_override("normal", _caixa(CERVEJA, 17, 3))
+		n.position = Vector2(largura - 30, -10)
+		n.custom_minimum_size = Vector2(36, 34)
+		b.add_child(n)
+	var baixo := FOLGA
+	var alto := 6.0
+	b.position.y = alto if _altas.get(chave, false) else baixo
+	var mover := func(y: float) -> void:
+		b.create_tween().tween_property(b, "position:y", y, 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	if acesa != _altas.get(chave, false):
+		vaga.ready.connect(mover.bind(alto if acesa else baixo))
+	_altas[chave] = acesa
+	if acao.is_valid():
+		b.pressed.connect(acao)
+		if not acesa:
+			b.mouse_entered.connect(mover.bind(baixo - 9.0))
+			b.mouse_exited.connect(mover.bind(baixo))
+	return vaga
+
+
+## Fileira de cartas que rola para os lados quando não cabe.
+func _fileira(cartas: Array, altura: float) -> ScrollContainer:
+	var s := ScrollContainer.new()
+	s.custom_minimum_size.y = altura
+	s.size_flags_horizontal = SIZE_EXPAND_FILL
+	s.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	var l := _linha(8)
+	l.alignment = BoxContainer.ALIGNMENT_CENTER
+	l.mouse_filter = MOUSE_FILTER_PASS
+	for c in cartas:
+		l.add_child(c)
+	s.add_child(l)
+	return s
+
+
+## A pergunta em cima da tela, com a resposta escolhida já escrita na lacuna.
+func _carta_pergunta(t: String, tam := 23, respostas: Array = []) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", _caixa(TINTA, 18, 16 if retrato else 22))
+	p.size_flags_horizontal = SIZE_EXPAND_FILL
+	p.mouse_filter = MOUSE_FILTER_IGNORE
+	var l := RichTextLabel.new()
+	l.bbcode_enabled = true
+	l.fit_content = true
+	l.scroll_active = false
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.mouse_filter = MOUSE_FILTER_IGNORE
+	l.size_flags_vertical = SIZE_SHRINK_CENTER
+	l.add_theme_font_override("normal_font", FONTE_CARTA)
+	l.add_theme_font_size_override("normal_font_size", tam)
+	l.add_theme_color_override("default_color", PAPEL)
+	l.add_theme_constant_override("line_separation", -int(tam * 0.1))
+	var partes := t.split("____")
+	var texto := ""
+	for i in partes.size():
+		texto += partes[i].replace("[", "[lb]")
+		if i < partes.size() - 1:
+			var r := "______"
+			if i < respostas.size():
+				r = str(respostas[i].texto).trim_suffix(".")
+				if r == "":
+					r = "(carta virada)" if respostas[i].get("oculta", false) else "(imagem)"
+			texto += "[color=#%s]%s[/color]" % [CERVEJA.to_html(false), r.replace("[", "[lb]")]
+	l.text = texto
+	p.add_child(l)
 	return p
 
 
@@ -523,19 +639,18 @@ func _redesenhar() -> void:
 
 func _desenhar() -> void:
 	_pendente = false
-	var posicao := rolagem.scroll_vertical if is_instance_valid(rolagem) else 0
+	var posicao := Vector2i(rolagem.scroll_horizontal, rolagem.scroll_vertical) if is_instance_valid(rolagem) else Vector2i.ZERO
 	rolagem = null
 	for f in palco.get_children():
 		palco.remove_child(f)
 		f.queue_free()
-	var raiz := _coluna(0)
-	palco.add_child(raiz)
-	raiz.add_child(Toalha.new())
+	_esvaziar(etiquetas)
 	var m := MarginContainer.new()
-	m.size_flags_vertical = SIZE_EXPAND_FILL
+	m.mouse_filter = MOUSE_FILTER_IGNORE
 	for lado in ["left", "right", "top", "bottom"]:
-		m.add_theme_constant_override("margin_" + lado, 16 if retrato else 24)
-	raiz.add_child(m)
+		m.add_theme_constant_override("margin_" + lado, 12 if retrato else 24)
+	palco.add_child(m)
+	_por_cena()
 	match tela:
 		"editor": _tela_editor(m)
 		"sala":
@@ -546,11 +661,97 @@ func _desenhar() -> void:
 			else:
 				_tela_jogo(m)
 		_: _tela_inicio(m)
-	if is_instance_valid(rolagem) and posicao > 0:
+	if is_instance_valid(rolagem) and posicao != Vector2i.ZERO:
 		var alvo := rolagem
 		await get_tree().process_frame
 		if is_instance_valid(alvo):
-			alvo.scroll_vertical = posicao
+			alvo.scroll_horizontal = posicao.x
+			alvo.scroll_vertical = posicao.y
+
+
+## Diz à mesa 3D o que mostrar e de onde olhar.
+func _por_cena() -> void:
+	var sala := tela == "sala" and not estado.is_empty()
+	if sala:
+		mesa.mostrar(estado)
+	elif estado.is_empty():
+		mesa.enfeitar()
+	if tela == "editor":
+		mesa.olhar("editor")
+	elif sala:
+		mesa.olhar("sala" if estado.fase == "lobby" else "jogo")
+	else:
+		mesa.olhar("inicio")
+
+
+## Plaquinhas com nome e pontos em cima de cada boneco.
+func _por_etiquetas() -> void:
+	for j in estado.jogadores:
+		if int(j.id) != int(estado.eu):
+			var p := _etiqueta(j)
+			p.set_meta("id", int(j.id))
+			p.position = Vector2(-999, -999)
+			etiquetas.add_child(p)
+
+
+func _etiqueta(j: Dictionary) -> Control:
+	var lobby: bool = estado.fase == "lobby"
+	var juiz: bool = not lobby and j.id == estado.juiz
+	var p := PanelContainer.new()
+	p.mouse_filter = MOUSE_FILTER_IGNORE
+	var s := Recorte.novo(CERVEJA if juiz else PAPEL, 12, 4, 0.8, 0.3)
+	s.content_margin_left = 10
+	s.content_margin_right = 10
+	p.add_theme_stylebox_override("panel", s)
+	var l := _linha(7)
+	p.add_child(l)
+	var cheia: bool = retrato and estado.jogadores.size() > 7
+	var partes := [[j.nome, 13 if cheia else (15 if retrato else 17), TINTA if j.online else APAGADO, false]]
+	if not lobby:
+		partes.append([str(int(j.pontos)), 15 if cheia else (19 if retrato else 22), TINTA, true])
+	var nota := ""
+	if not j.online:
+		nota = "caiu"
+	elif juiz:
+		nota = "juiz"
+	if j.online and not lobby and j.pronto and (not juiz or estado.fase == "passando") and estado.fase in ["passando", "jogando", "votando"]:
+		nota = {"passando": "passou", "jogando": "jogou", "votando": "votou"}[estado.fase]
+	elif not lobby and int(j.ganhou) != 0:
+		nota = "%s%d" % ["+" if j.ganhou > 0 else "−", absi(int(j.ganhou))]
+	# Com a mesa cheia, no celular só cabem o nome e os pontos.
+	if cheia and int(j.id) != int(estado.eu):
+		nota = ""
+	if nota != "":
+		partes.append([nota, 14, APAGADO if not juiz else TINTA, false])
+	for x in partes:
+		var t := _texto(x[0], x[1], x[2], x[3])
+		t.autowrap_mode = TextServer.AUTOWRAP_OFF
+		t.size_flags_vertical = SIZE_SHRINK_CENTER
+		l.add_child(t)
+	return p
+
+
+func _mover_etiquetas() -> void:
+	var fs := etiquetas.get_children()
+	# Quem está mais perto da câmera escolhe o lugar primeiro.
+	fs.sort_custom(func(a: Control, b: Control) -> bool: return mesa.acima_de(a.get_meta("id")).y > mesa.acima_de(b.get_meta("id")).y)
+	# No PC, a coluna da esquerda ocupa o canto de cima.
+	var comeco := 6.0
+	if not retrato and not estado.is_empty():
+		comeco = 302.0 if estado.fase == "lobby" else 362.0
+	var fim := get_viewport_rect().size.x - 6
+	var postas: Array[Rect2] = []
+	for f in fs:
+		var alvo := mesa.acima_de(f.get_meta("id")) - Vector2(f.size.x / 2, f.size.y)
+		var r := Rect2(Vector2(clampf(alvo.x, comeco, maxf(comeco, fim - f.size.x)), alvo.y), f.size)
+		# Se já tem uma plaquinha ali, sobe até achar espaço.
+		for vez in fs.size():
+			for q in postas:
+				if r.grow(1).intersects(q):
+					r.position.y = q.position.y - r.size.y - 3
+		r.position.y = maxf(4, r.position.y)
+		postas.append(r)
+		f.position = r.position
 
 
 func _duas_colunas(m: Control) -> Array:
@@ -572,30 +773,29 @@ func _total_minhas() -> int:
 
 
 func _tela_inicio(m: Control) -> void:
-	var cols := _duas_colunas(m)
-	var a: VBoxContainer = cols[0]
-	var b: VBoxContainer = cols[1]
-	if not retrato:
-		a.size_flags_stretch_ratio = 1.0
-		a.alignment = BoxContainer.ALIGNMENT_CENTER
-		b.alignment = BoxContainer.ALIGNMENT_CENTER
-	var nome_jogo := _texto("Velório\nde Domingo", 48 if retrato else 72, CERVEJA, true)
-	nome_jogo.add_theme_constant_override("line_spacing", -14 if retrato else -24)
-	a.add_child(nome_jogo)
-	a.add_child(_texto("O morto já esfriou, a carne ainda não. Complete a frase da pior maneira possível.", 18))
-	b.add_child(_campo(minhas.nome, "Teu nome", 16, func(t: String) -> void:
+	var f := _folha(12)
+	var v: VBoxContainer = f[1]
+	m.add_child(f[0])
+	if retrato:
+		f[0].size_flags_vertical = SIZE_SHRINK_END
+	else:
+		f[0].custom_minimum_size.x = 350
+		f[0].size_flags_horizontal = SIZE_SHRINK_END
+		f[0].size_flags_vertical = SIZE_SHRINK_CENTER
+	v.add_child(_texto("O morto já esfriou, a carne ainda não. Complete a frase da pior maneira possível.", 18 if retrato else 20))
+	v.add_child(_campo(minhas.nome, "Teu nome", 16, func(t: String) -> void:
 		minhas.nome = t
 		_salvar()))
-	b.add_child(_botao("Criar sala", func() -> void: _entrar("criar"), codigo_digitado == ""))
-	b.add_child(_texto("Já tem sala? Digita o código:", 16, APAGADO))
+	v.add_child(_botao("Criar sala", func() -> void: _entrar("criar"), codigo_digitado == ""))
+	v.add_child(_texto("Já tem sala? Digita o código:", 17, APAGADO))
 	var l := _linha()
 	var c := _campo(codigo_digitado, "Código", 4, func(t: String) -> void: codigo_digitado = t.to_upper())
 	c.size_flags_horizontal = SIZE_EXPAND_FILL
 	c.text_submitted.connect(func(_t: String) -> void: _entrar("entrar"))
 	l.add_child(c)
 	l.add_child(_botao("Entrar", func() -> void: _entrar("entrar"), codigo_digitado != ""))
-	b.add_child(l)
-	b.add_child(_botao("Minhas cartas (%d)" % _total_minhas(), _abrir_editor, false))
+	v.add_child(l)
+	v.add_child(_botao("Minhas cartas (%d)" % _total_minhas(), _abrir_editor, false))
 
 
 func _entrar(tipo: String) -> void:
@@ -617,27 +817,37 @@ func _abrir_editor() -> void:
 
 func _tela_lobby(m: Control) -> void:
 	var dono: bool = estado.eu == estado.dono
-	var cols := _duas_colunas(m)
-	var a: VBoxContainer = cols[0]
-	var b: VBoxContainer = cols[1]
-	a.size_flags_stretch_ratio = 1.0
-	a.add_child(_texto("Código da sala", 16, APAGADO))
-	a.add_child(_texto(estado.codigo, 56 if retrato else 84, CERVEJA, true))
-	a.add_child(_botao("Copiar convite", _copiar_convite, false))
-	a.add_child(_botao("Minhas cartas (%d)" % _total_minhas(), _abrir_editor, false))
-	a.add_child(_texto("Cartas de vocês no baralho. Perguntas: %d. Respostas: %d." % [estado.nossas.perguntas, estado.nossas.respostas], 15, APAGADO))
+	var caixa: BoxContainer = VBoxContainer.new() if retrato else HBoxContainer.new()
+	caixa.mouse_filter = MOUSE_FILTER_IGNORE
+	m.add_child(caixa)
+	var fa := _folha(8)
+	var fb := _folha(10)
+	caixa.add_child(fa[0])
+	caixa.add_child(_vao())
+	caixa.add_child(fb[0])
+	if not retrato:
+		fa[0].custom_minimum_size.x = 270
+		fa[0].size_flags_vertical = SIZE_SHRINK_BEGIN
+		fb[0].custom_minimum_size.x = 310
+		fb[0].size_flags_vertical = SIZE_SHRINK_END
 
-	b.add_child(_texto("Na mesa (%d)" % estado.jogadores.size(), 22, PAPEL, true))
-	var lista := _coluna(6)
-	for j in estado.jogadores:
-		var nome: String = j.nome
-		if j.id == estado.dono:
-			nome += "  (criou a sala)"
-		if not j.online:
-			nome += "  (caiu)"
-		lista.add_child(_texto(nome, 18, PAPEL if j.online else APAGADO))
-	rolagem = _rolar(lista)
-	b.add_child(rolagem)
+	var a: VBoxContainer = fa[1]
+	var topo: BoxContainer = HBoxContainer.new() if retrato else VBoxContainer.new()
+	topo.add_theme_constant_override("separation", 10)
+	a.add_child(topo)
+	var codigo := _coluna(-8)
+	codigo.add_child(_texto("Código da sala", 16, APAGADO))
+	codigo.add_child(_texto(estado.codigo, 48 if retrato else 72, TINTA, true))
+	topo.add_child(codigo)
+	var convite := _botao("Copiar convite", _copiar_convite)
+	convite.size_flags_vertical = SIZE_SHRINK_CENTER
+	topo.add_child(convite)
+	a.add_child(_texto("Na mesa (%d): %s" % [estado.jogadores.size(), ", ".join(estado.jogadores.map(func(j: Dictionary) -> String:
+		return j.nome + (" (caiu)" if not j.online else (" (criou a sala)" if j.id == estado.dono else ""))))], 16))
+
+	var b: VBoxContainer = fb[1]
+	b.add_child(_botao("Minhas cartas (%d)" % _total_minhas(), _abrir_editor, false))
+	b.add_child(_texto("Cartas de vocês no baralho. Perguntas: %d. Respostas: %d." % [estado.nossas.perguntas, estado.nossas.respostas], 15, APAGADO))
 	b.add_child(_opcoes("Pontos para vencer", [[3, "3"], [5, "5"], [7, "7"], [10, "10"]], int(estado.config.meta), "meta", dono))
 	b.add_child(_opcoes("Baralho", [["misturado", "Do jogo + nossas"], ["nossas", "Só as nossas"]], estado.config.baralho, "baralho", dono))
 	var falta: int = int(estado.minimo) - estado.jogadores.filter(func(j: Dictionary) -> bool: return j.online).size()
@@ -652,6 +862,7 @@ func _tela_lobby(m: Control) -> void:
 	comecar.size_flags_horizontal = SIZE_EXPAND_FILL
 	l.add_child(comecar)
 	b.add_child(l)
+	_por_etiquetas()
 
 
 func _opcoes(titulo: String, itens: Array, atual: Variant, chave: String, ativo: bool) -> Control:
@@ -663,6 +874,9 @@ func _opcoes(titulo: String, itens: Array, atual: Variant, chave: String, ativo:
 		var b := _botao(i[1], func() -> void: rede.enviar({"t": "config", chave: i[0]}), escolhido, ativo or escolhido)
 		b.size_flags_horizontal = SIZE_EXPAND_FILL
 		b.add_theme_font_size_override("font_size", 16)
+		b.add_theme_stylebox_override("normal", Recorte.novo(CERVEJA if escolhido else CAMPO, 14, 10, 1.0, 0.0))
+		b.add_theme_color_override("font_color", TINTA)
+		b.add_theme_color_override("font_disabled_color", TINTA if escolhido else APAGADO)
 		if not ativo:
 			b.mouse_filter = MOUSE_FILTER_IGNORE
 		l.add_child(b)
@@ -717,16 +931,31 @@ func _campeoes() -> String:
 
 
 func _faixa_regra() -> Control:
+	var p := PanelContainer.new()
+	p.mouse_filter = MOUSE_FILTER_IGNORE
+	var s := Recorte.novo(BRASA, 12, 7, 0.9)
+	s.content_margin_left = 14
+	s.content_margin_right = 14
+	p.add_theme_stylebox_override("panel", s)
+	var l := RichTextLabel.new()
+	l.bbcode_enabled = true
+	l.fit_content = true
+	l.scroll_active = false
+	l.mouse_filter = MOUSE_FILTER_IGNORE
+	l.add_theme_color_override("default_color", PAPEL)
+	l.add_theme_font_override("bold_font", FONTE_TITULO)
+	l.add_theme_font_size_override("bold_font_size", 17 if retrato else 20)
+	l.add_theme_font_size_override("normal_font_size", 15 if retrato else 17)
 	for regra in estado.roleta:
 		if regra.id == estado.regra:
-			var v := _coluna(0)
-			var p := PanelContainer.new()
-			p.add_theme_stylebox_override("panel", _caixa(BRASA, 8, 10))
-			p.add_child(v)
-			v.add_child(_texto(regra.nome, 17, PAPEL, true))
-			v.add_child(_texto(regra.texto, 14))
-			return p
-	return Control.new()
+			l.text = "[b]%s[/b]%s%s" % [regra.nome, "  " if retrato else "\n", regra.texto]
+	p.add_child(l)
+	p.visible = l.text != ""
+	# Enquanto a roleta gira, a regra ainda é surpresa.
+	if is_instance_valid(roleta) and not roleta.is_queued_for_deletion():
+		p.modulate.a = 0.0
+		roleta.acabou.connect(p.set_modulate.bind(Color.WHITE))
+	return p
 
 
 func _tela_jogo(m: Control) -> void:
@@ -738,16 +967,6 @@ func _tela_jogo(m: Control) -> void:
 	for j in estado.jogadores:
 		if j.id == estado.eu:
 			pronto = j.pronto
-	var cols := _duas_colunas(m)
-	var a: VBoxContainer = cols[0]
-	var b: VBoxContainer = cols[1]
-
-	var carta := _carta_pergunta(estado.pergunta, 20 if retrato else 25)
-	if not retrato:
-		carta.custom_minimum_size.y = 250
-	a.add_child(carta)
-	a.add_child(_faixa_regra())
-	a.add_child(_placar())
 
 	var titulo := ""
 	match fase:
@@ -768,42 +987,87 @@ func _tela_jogo(m: Control) -> void:
 			titulo = _ganhos()
 		"fim":
 			titulo = "%s o velório!" % _campeoes()
-	b.add_child(_texto(titulo, 21 if retrato else 26, CERVEJA, true))
 
-	var grade := GridContainer.new()
-	grade.columns = 2 if retrato else 3
-	grade.add_theme_constant_override("h_separation", 10)
-	grade.add_theme_constant_override("v_separation", 10)
+	# As cartas de baixo: a mão enquanto se joga, depois as jogadas da mesa.
+	var cartas := []
+	var legendas := false
+	var escolhidas := []
+	var tam := Vector2(140, 198) if not retrato else Vector2(128, 180)
 	if fase in ["passando", "jogando"]:
 		for c in estado.mao:
 			var id := int(c.id)
 			var pos := selecao.find(id)
 			var pode := not pronto
-			var k := _carta_resposta([{"texto": "?"}] if c.get("oculta", false) else [c], str(pos + 1) if pos >= 0 and n > 1 and fase == "jogando" else "", pos >= 0, _marcar.bind(id) if pode else Callable())
+			var k := _carta_viva("m%d" % id, [c], tam, pos >= 0, _marcar.bind(id) if pode else Callable(), str(pos + 1) if pos >= 0 and n > 1 and fase == "jogando" else "")
 			if not pode:
-				k.modulate.a = 0.5
-			grade.add_child(k)
+				k.modulate = Color(0.72, 0.72, 0.78)
+			cartas.append(k)
+		for id in selecao if fase == "jogando" else []:
+			escolhidas.append_array(estado.mao.filter(func(c: Dictionary) -> bool: return int(c.id) == id))
 	else:
 		for i in estado.jogadas.size():
 			var g: Dictionary = estado.jogadas[i]
-			var v := _coluna(4)
 			var venceu: bool = g.get("venceu", false)
 			var minha: bool = fase == "votando" and i == int(estado.minha)
 			var pode: bool = (juiz and fase == "julgando") or (fase == "votando" and not pronto and not minha)
-			v.add_child(_carta_resposta(g.cartas, "", venceu or selecao.has(i), _marcar.bind(i) if pode else Callable()))
+			var acesa := venceu or selecao.has(i)
+			var v := _coluna(0)
+			v.size_flags_horizontal = SIZE_SHRINK_CENTER
+			v.mouse_filter = MOUSE_FILTER_PASS
+			v.add_child(_carta_viva("j%d-%d" % [int(estado.rodada), i], g.cartas, tam, acesa, _marcar.bind(i) if pode else Callable()))
 			var legenda: String = "Tua carta" if minha else g.get("autor", "")
 			if g.has("votos"):
 				legenda += " · %d %s" % [int(g.votos), "voto" if int(g.votos) == 1 else "votos"]
 			if legenda != "":
-				v.add_child(_texto(legenda, 15, CERVEJA if venceu else APAGADO))
-			grade.add_child(v)
-	rolagem = _rolar(grade)
-	b.add_child(rolagem)
+				legendas = true
+				v.add_child(_nome_na_carta(legenda, venceu))
+			if acesa and escolhidas.is_empty():
+				escolhidas = g.cartas
+			# Quem venceu vem primeiro, para não ficar escondido fora da tela.
+			if venceu:
+				cartas.push_front(v)
+			else:
+				cartas.append(v)
 
-	var l := _linha()
-	l.add_child(_botao("Sair", _sair, false))
+	var pilha := _coluna(8)
+	pilha.mouse_filter = MOUSE_FILTER_IGNORE
+	m.add_child(pilha)
+	var pergunta := _carta_pergunta(estado.pergunta, 21 if retrato else 25, escolhidas)
+	var sair := _botao("Sair", _sair, false)
+	var topo := _linha(10)
+	topo.mouse_filter = MOUSE_FILTER_IGNORE
+	var avisos := _coluna(8)
+	avisos.mouse_filter = MOUSE_FILTER_IGNORE
+	avisos.add_child(pergunta)
+	avisos.add_child(_faixa_regra())
+	topo.add_child(avisos)
+	if not retrato:
+		avisos.custom_minimum_size.x = 330
+		avisos.size_flags_horizontal = SIZE_SHRINK_BEGIN
+		topo.add_child(_vao())
+	pilha.add_child(topo)
+	pilha.add_child(_vao())
+
+	var l := _linha(10)
+	l.mouse_filter = MOUSE_FILTER_IGNORE
+	for j in estado.jogadores:
+		if j.id == estado.eu:
+			var minha := _etiqueta(j)
+			minha.size_flags_vertical = SIZE_SHRINK_CENTER
+			l.add_child(minha)
+	var recado := _texto(titulo, 19 if retrato else 26, PAPEL, true)
+	recado.size_flags_horizontal = SIZE_EXPAND_FILL
+	recado.size_flags_vertical = SIZE_SHRINK_CENTER
+	recado.add_theme_constant_override("line_spacing", -4)
+	recado.add_theme_color_override("font_outline_color", TINTA)
+	recado.add_theme_constant_override("outline_size", 9)
+	l.add_child(recado)
+	var acoes := l
+	if retrato:
+		acoes = _linha(10)
+	acoes.add_child(sair)
 	if dono and fase in ["passando", "jogando", "votando", "julgando"]:
-		l.add_child(_botao("Pular espera", func() -> void: rede.enviar({"t": "pular"}), false))
+		acoes.add_child(_botao("Pular espera", func() -> void: rede.enviar({"t": "pular"}), false))
 	var acao: Button
 	if fase == "passando" and not pronto:
 		acao = _botao("Passar carta", func() -> void: rede.enviar({"t": "passar", "id": selecao[0]}), true, selecao.size() == 1)
@@ -818,9 +1082,27 @@ func _tela_jogo(m: Control) -> void:
 	elif fase == "fim" and dono:
 		acao = _botao("Jogar de novo", func() -> void: rede.enviar({"t": "denovo"}))
 	if acao:
-		acao.size_flags_horizontal = SIZE_EXPAND_FILL
-		l.add_child(acao)
-	b.add_child(l)
+		acao.custom_minimum_size.x = 120 if retrato else 170
+		if retrato:
+			acao.size_flags_horizontal = SIZE_EXPAND_FILL
+		acoes.add_child(acao)
+	pilha.add_child(l)
+	rolagem = _fileira(cartas, tam.y + (62 if legendas else 36))
+	pilha.add_child(rolagem)
+	if retrato:
+		pilha.add_child(acoes)
+	_por_etiquetas()
+
+
+func _nome_na_carta(nome: String, venceu: bool) -> Control:
+	var l := _texto(nome, 16, TINTA)
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.size_flags_horizontal = SIZE_SHRINK_CENTER
+	var s := Recorte.novo(CERVEJA if venceu else PAPEL, 11, 2, 0.8, 0.3)
+	s.content_margin_left = 10
+	s.content_margin_right = 10
+	l.add_theme_stylebox_override("normal", s)
+	return l
 
 
 func _marcar(id: int) -> void:
@@ -834,32 +1116,12 @@ func _marcar(id: int) -> void:
 	_redesenhar()
 
 
-func _placar() -> Control:
-	var f := HFlowContainer.new()
-	f.add_theme_constant_override("h_separation", 8)
-	f.add_theme_constant_override("v_separation", 6)
-	for j in estado.jogadores:
-		var e_juiz: bool = j.id == estado.juiz
-		var t := "%s %d" % [j.nome, int(j.pontos)]
-		if e_juiz:
-			t += " · juiz"
-		elif not j.online:
-			t += " · caiu"
-		if j.online and j.pronto and (not e_juiz or estado.fase == "passando") and estado.fase in ["passando", "jogando", "votando"]:
-			t += " · " + {"passando": "passou", "jogando": "jogou", "votando": "votou"}[estado.fase]
-		var l := _texto(t, 14, TINTA if e_juiz else (PAPEL if j.online else APAGADO))
-		l.autowrap_mode = TextServer.AUTOWRAP_OFF
-		l.add_theme_stylebox_override("normal", _caixa(CERVEJA if e_juiz else FUNDO_CLARO, 6, 7))
-		f.add_child(l)
-	return f
-
-
 func _tela_editor(m: Control) -> void:
 	var cols := _duas_colunas(m)
 	var a: VBoxContainer = cols[0]
 	var b: VBoxContainer = cols[1]
 	a.size_flags_stretch_ratio = 0.9
-	a.add_child(_texto("Minhas cartas", 30 if retrato else 40, CERVEJA, true))
+	a.add_child(_texto("Minhas cartas", 32 if retrato else 48, PAPEL, true))
 	_ed_abas = _linha(8)
 	a.add_child(_ed_abas)
 	var dica := "Escreve a pergunta" if aba == "perguntas" else "Escreve a resposta"
@@ -873,7 +1135,7 @@ func _tela_editor(m: Control) -> void:
 	_ed_previa = _coluna(6)
 	a.add_child(_ed_previa)
 	if not conectado and not OS.has_feature("web"):
-		a.add_child(_texto("Sem conexão com o servidor.", 15, APAGADO))
+		a.add_child(_texto("Sem conexão com o servidor.", 16, PAPEL))
 	_ed_lista = _coluna(8)
 	rolagem = _rolar(_ed_lista)
 	b.add_child(rolagem)
@@ -927,7 +1189,7 @@ func _editor_atualizar() -> void:
 	_editor_previa()
 	_esvaziar(_ed_lista)
 	if minhas[aba].is_empty():
-		_ed_lista.add_child(_texto("Nenhuma ainda. Capricha na maldade.", 18, APAGADO))
+		_ed_lista.add_child(_texto("Nenhuma ainda. Capricha na maldade.", 20, PAPEL))
 	for i in range(minhas[aba].size() - 1, -1, -1):
 		_ed_lista.add_child(_linha_editor(minhas[aba][i]))
 
@@ -939,16 +1201,15 @@ func _editor_previa() -> void:
 		var ajuda := "Ficam guardadas neste aparelho e entram no baralho de toda sala em que tu jogar. A carta pode ter texto, imagem ou os dois."
 		if aba == "perguntas":
 			ajuda = "A lacuna ____ é onde a resposta entra. Dá para usar até 3. Sem lacuna, vira uma pergunta normal."
-		_ed_previa.add_child(_texto(ajuda, 15, APAGADO))
+		_ed_previa.add_child(_texto(ajuda, 17, PAPEL))
 		return
-	_ed_previa.add_child(_texto("Como vai ficar", 15, APAGADO))
+	_ed_previa.add_child(_texto("Como vai ficar", 16, PAPEL))
 	if aba == "perguntas":
 		_ed_previa.add_child(_carta_pergunta(_normalizar(texto), 18))
 		return
-	var k := _carta_resposta([{"texto": texto, "imagem": rascunho_imagem}], "", false, Callable(), 110.0 if retrato else 180.0)
-	if not retrato:
-		k.custom_minimum_size.x = 230
-		k.size_flags_horizontal = SIZE_SHRINK_BEGIN
+	var tam := Vector2(118, 165) if retrato else Vector2(186, 260)
+	var k := _carta_viva("previa", [{"texto": texto, "imagem": rascunho_imagem}], tam, false, Callable())
+	k.size_flags_horizontal = SIZE_SHRINK_BEGIN
 	_ed_previa.add_child(k)
 
 
@@ -958,15 +1219,15 @@ func _linha_editor(carta: Variant) -> Control:
 	var p := PanelContainer.new()
 	p.size_flags_horizontal = SIZE_EXPAND_FILL
 	p.mouse_filter = MOUSE_FILTER_PASS
-	var s := _caixa(TINTA if pergunta else PAPEL, 8, 12)
+	var s := _caixa(TINTA if pergunta else PAPEL, 13, 12)
 	if editando == carta:
-		s.set_border_width_all(3)
-		s.border_color = CERVEJA
+		s.contorno = CERVEJA
+		s.grossura = 4.0
 	p.add_theme_stylebox_override("panel", s)
 	var dentro := _linha(10)
 	if not pergunta and carta.imagem != "":
-		var img := _imagem(carta.imagem, 56)
-		img.custom_minimum_size.x = 56
+		var img := _imagem(carta.imagem)
+		img.custom_minimum_size = Vector2(56, 56)
 		img.size_flags_horizontal = SIZE_SHRINK_BEGIN
 		dentro.add_child(img)
 	var l := _texto(carta if pergunta else carta.texto, 16, PAPEL if pergunta else TINTA)

@@ -2,13 +2,13 @@
 
 importer="font_data_dynamic"
 type="FontFile"
-uid="uid://q251kyhrf3y8"
-path="res://.godot/imported/alfa.woff2-4d500b06164457ed1a4d9e3e0ea3badd.fontdata"
+uid="uid://bx211wx8qf0si"
+path="res://.godot/imported/sansita.woff2-fcb10bcc923b7c0b3195b3f6471c47a3.fontdata"
 
 [deps]
 
-source_file="res://fontes/alfa.woff2"
-dest_files=["res://.godot/imported/alfa.woff2-4d500b06164457ed1a4d9e3e0ea3badd.fontdata"]
+source_file="res://fontes/sansita.woff2"
+dest_files=["res://.godot/imported/sansita.woff2-fcb10bcc923b7c0b3195b3f6471c47a3.fontdata"]
 
 [params]
 
