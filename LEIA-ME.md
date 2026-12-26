@@ -6,6 +6,10 @@ Jogo de cartas de humor pesado para 3 a 10 pessoas, no navegador (PC e celular).
 - `servidor/`: salas e regras em Node, e também entrega o jogo pronto (`servidor/public`)
 - `servidor/baralho.json`: cartas que vêm com o jogo
 
+## Roleta
+
+Toda rodada começa com a roleta, que sorteia uma regra para a mesa (nunca a mesma duas vezes seguidas). As regras estão na lista `REGRAS`, em `servidor/jogo.js`. Para tirar uma do jogo, basta apagar a linha dela.
+
 ## Rodar no PC
 
     cd servidor

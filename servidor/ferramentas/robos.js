@@ -15,6 +15,8 @@ for (const nome of ['Tia Neide', 'Robson', 'Dona Marlene', 'Juninho', 'Seu Osval
     const vez = e.rodada + e.fase + e.juiz;
     if (feito === vez) return;
     if (e.fase === 'jogando' && e.eu !== e.juiz) { feito = vez; mandar({ t: 'jogar', ids: e.mao.slice(0, e.lacunas).map((c) => c.id) }); }
+    if (e.fase === 'passando') { feito = vez; mandar({ t: 'passar', id: e.mao[0].id }); }
+    if (e.fase === 'votando') { feito = vez; mandar({ t: 'votar', indice: e.minha === 0 ? 1 : 0 }); }
     if (e.fase === 'julgando' && e.eu === e.juiz) { feito = vez; mandar({ t: 'escolher', indice: 0 }); }
   });
 }

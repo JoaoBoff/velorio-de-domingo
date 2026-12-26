@@ -3,17 +3,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { WebSocket } from 'ws';
-import { Sala, lacunas, MAO } from '../jogo.js';
+import { Sala, REGRAS, MAO } from '../jogo.js';
 import { criarServidor } from '../server.js';
 
 const baralho = JSON.parse(fs.readFileSync(new URL('../baralho.json', import.meta.url)));
-const montar = (n) => {
+// Sem regra informada, as rodadas são normais: a roleta tem os testes dela.
+const montar = (n, regra = null) => {
   const s = new Sala('TEST', baralho);
+  s.sortearRegra = () => regra;
   for (let i = 0; i < n; i++) s.entrar('J' + i);
   return s;
 };
 const jogarTodos = (s) => {
-  for (const j of [...s.jogadores]) if (s.fase === 'jogando' && j.online && j.id !== s.juiz && !s.jogadas.has(j.id)) s.jogar(j.id, j.mao.slice(0, lacunas(s.pergunta)).map((c) => c.id));
+  for (const j of [...s.jogadores]) if (s.fase === 'jogando' && j.online && j.id !== s.juiz && !s.jogadas.has(j.id)) s.jogar(j.id, j.mao.slice(0, s.quantas()).map((c) => c.id));
 };
 const contar = (s) => {
   const naMesa = ['jogando', 'julgando'].includes(s.fase) ? [...s.jogadas.values()].flat() : [];
@@ -62,7 +64,7 @@ test('regras: juiz não joga, carta alheia não vale, não joga duas vezes', () 
   const s = montar(3);
   s.iniciar(1);
   const [a, b] = s.jogadores.filter((j) => j.id !== s.juiz);
-  const n = lacunas(s.pergunta);
+  const n = s.quantas();
   assert.throws(() => s.jogar(s.juiz, s.achar(s.juiz).mao.slice(0, n).map((c) => c.id)));
   assert.throws(() => s.jogar(a.id, b.mao.slice(0, n).map((c) => c.id)));
   s.jogar(a.id, a.mao.slice(0, n).map((c) => c.id));
@@ -108,7 +110,7 @@ test('juiz sai ou cai: rodada anulada, cartas voltam, jogo segue', () => {
     s.iniciar(1);
     const juiz = s.juiz;
     const a = s.jogadores.find((j) => j.id !== juiz);
-    s.jogar(a.id, a.mao.slice(0, lacunas(s.pergunta)).map((c) => c.id));
+    s.jogar(a.id, a.mao.slice(0, s.quantas()).map((c) => c.id));
     if (modo === 'sai') s.sair(juiz); else { s.desconectar(juiz); s.desistirDeEsperar(juiz); }
     assert.equal(s.fase, 'jogando');
     assert.notEqual(s.juiz, juiz);
@@ -126,6 +128,146 @@ test('quem cai não trava a rodada', () => {
   s.desconectar(fora.id);
   jogarTodos(s);
   assert.equal(s.fase, 'julgando');
+});
+
+const passarTodos = (s) => { for (const j of [...s.jogadores]) if (s.fase === 'passando') s.passar(j.id, j.mao[0].id); };
+const pontos = (s) => s.jogadores.map((j) => j.pontos);
+
+test('roleta: partidas completas com regras sorteadas, sem repetir a anterior nem perder carta', () => {
+  const vistas = new Set();
+  for (let v = 0; v < 60; v++) {
+    const s = montar(3 + (v % 8));
+    delete s.sortearRegra;
+    s.configurar(1, { meta: 10 });
+    s.iniciar(1);
+    let anterior = null;
+    while (s.fase !== 'fim') {
+      assert.notEqual(s.regra, anterior);
+      vistas.add(anterior = s.regra);
+      passarTodos(s);
+      assert.equal(s.fase, 'jogando');
+      jogarTodos(s);
+      if (s.fase === 'votando') for (const j of [...s.jogadores]) s.votar(j.id, s.ordem.findIndex((a) => a !== j.id));
+      if (s.fase === 'julgando') s.escolher(s.juiz, 0);
+      assert.equal(contar(s), baralho.respostas.length);
+      assert.ok(pontos(s).every((p) => p >= 0));
+      if (s.fase === 'resultado') s.proxima();
+    }
+  }
+  assert.equal(vistas.size, REGRAS.length);
+});
+
+test('passar: a carta escolhida vai para o próximo da lista; quem caiu fica de fora', () => {
+  const s = montar(4, 'passar');
+  s.iniciar(1);
+  assert.equal(s.fase, 'passando');
+  assert.throws(() => s.jogar(1, [s.achar(1).mao[0].id]));
+  s.desconectar(3);
+  const maoDo3 = [...s.achar(3).mao];
+  const escolhidas = [1, 2, 4].map((id) => s.achar(id).mao[0]);
+  assert.throws(() => s.passar(1, escolhidas[1].id), /não está na tua mão/);
+  [1, 2, 4].forEach((id, i) => s.passar(id, escolhidas[i].id));
+  assert.equal(s.fase, 'jogando');
+  for (const [id, i] of [[2, 0], [4, 1], [1, 2]]) assert.ok(s.achar(id).mao.includes(escolhidas[i]));
+  assert.deepEqual(s.achar(3).mao, maoDo3);
+  assert.ok(s.jogadores.every((j) => j.mao.length === MAO));
+});
+
+test('mesa: todos jogam e votam, ninguém em si, empate pontua todos, e a vez de juiz não se perde', () => {
+  const s = montar(4, 'mesa');
+  s.iniciar(1);
+  const vez = s.indiceJuiz;
+  assert.equal(s.juiz, null);
+  jogarTodos(s);
+  assert.equal(s.fase, 'votando');
+  assert.throws(() => s.votar(1, s.ordem.indexOf(1)), /em ti/);
+  const e = s.estadoPara(1);
+  assert.equal(e.minha, s.ordem.indexOf(1));
+  assert.ok(e.jogadas.every((j) => !('autor' in j) && !('votos' in j)));
+  for (const [quem, em] of [[1, 2], [2, 1], [3, 1], [4, 2]]) s.votar(quem, s.ordem.indexOf(em));
+  assert.deepEqual(pontos(s), [1, 1, 0, 0]);
+  assert.equal(s.estadoPara(1).jogadas.reduce((t, j) => t + j.votos, 0), 4);
+  s.sortearRegra = () => null;
+  s.proxima();
+  assert.equal(s.indiceJuiz, (vez + 1) % 4);
+});
+
+test('mesa: sair no meio da votação não trava nem deixa voto perdido', () => {
+  const s = montar(4, 'mesa');
+  s.iniciar(1);
+  jogarTodos(s);
+  s.votar(1, s.ordem.indexOf(2));
+  s.sair(2);
+  assert.equal(s.votos.size, 0);
+  s.votar(1, s.ordem.indexOf(3));
+  s.votar(3, s.ordem.indexOf(4));
+  s.desconectar(4);
+  assert.equal(s.fase, 'resultado');
+  assert.deepEqual(pontos(s), [0, 1, 1]);
+});
+
+test('sair ou pular na hora de passar carta não trava', () => {
+  const s = montar(4, 'passar');
+  s.iniciar(1);
+  const outros = s.jogadores.filter((j) => j.id !== s.juiz).map((j) => j.id);
+  s.passar(outros[0], s.achar(outros[0]).mao[0].id);
+  s.sair(outros[1]);
+  s.pular(s.dono);
+  assert.equal(s.fase, 'jogando');
+  assert.equal(contar(s), baralho.respostas.length);
+  s.sair(s.juiz);
+  assert.equal(s.fase, 'passando');
+});
+
+test('regras de pontos', () => {
+  // Pontos antes, regra, índice do vencedor, pontos depois. O juiz é sempre o último.
+  for (const [antes, regra, vence, depois] of [
+    [[0, 0, 0, 0], 'dobro', 0, [2, 0, 0, 0]],
+    [[1, 3, 0, 0], 'assalto', 0, [3, 2, 0, 0]],
+    [[0, 0, 0, 0], 'assalto', 0, [1, 0, 0, 0]],
+    [[0, 0, 0, 0], 'vizinho', 1, [0, 0, 1, 0]],
+    [[0, 0, 0, 0], 'vizinho', 2, [0, 0, 0, 1]],
+    [[1, 0, 2, 1], 'virada', 1, [1, 3, 2, 1]],
+    [[1, 0, 2, 1], 'virada', 0, [2, 0, 2, 1]],
+    [[1, 1, 1, 1], 'virada', 0, [2, 1, 1, 1]],
+    [[0, 0, 0, 0], 'propina', 0, [1, 0, 0, 1]],
+  ]) {
+    const s = montar(4, regra);
+    s.iniciar(1);
+    s.indiceJuiz = 3;
+    s.juiz = 4;
+    s.jogadores.forEach((j, i) => { j.pontos = antes[i]; });
+    jogarTodos(s);
+    s.escolher(4, s.ordem.indexOf(vence + 1));
+    assert.deepEqual(pontos(s), depois, regra);
+    assert.deepEqual(s.estadoPara(1).jogadores.map((j) => j.ganhou), depois.map((p, i) => p - antes[i]));
+  }
+});
+
+test('regras de cartas: mãos trocadas, mão nova, às cegas, carta a mais, sem segredo e sorteio', () => {
+  const s = montar(4);
+  s.iniciar(1);
+  const rodada = (regra) => { s.sortearRegra = () => regra; s.novaRodada(); };
+  const ids = (j) => j.mao.map((c) => c.id).sort();
+  const antes = s.jogadores.map(ids);
+  rodada('maos');
+  assert.deepEqual(s.jogadores.map(ids), [antes[3], antes[0], antes[1], antes[2]]);
+  rodada('nova');
+  assert.ok(s.jogadores.every((j) => j.mao.length === MAO));
+  assert.equal(s.descarte.length, 4 * MAO);
+  rodada('cegas');
+  assert.ok(s.estadoPara(1).mao.every((c) => c.oculta && c.texto === '' && !c.imagem));
+  rodada('extra');
+  jogarTodos(s);
+  assert.ok(s.estadoPara(1).jogadas.every((j) => j.cartas.length === s.quantas() && j.cartas.length >= 2));
+  rodada('aberta');
+  jogarTodos(s);
+  assert.ok(s.estadoPara(s.juiz).jogadas.every((j) => j.autor && !('venceu' in j)));
+  rodada('sorteio');
+  jogarTodos(s);
+  assert.equal(s.fase, 'resultado');
+  assert.equal(s.ordem.length, 4);
+  assert.equal(pontos(s).reduce((a, b) => a + b), 1);
 });
 
 test('pela rede: criar, entrar, jogar até o fim e reconectar', { timeout: 20_000 }, async () => {
@@ -161,13 +303,15 @@ test('pela rede: criar, entrar, jogar até o fim e reconectar', { timeout: 20_00
       if (e.fase === 'fim') return r(e);
       if (b.feito === euFiz) return;
       if (e.fase === 'jogando' && e.eu !== e.juiz) { b.feito = euFiz; b.ws.send(JSON.stringify({ t: 'jogar', ids: e.mao.slice(0, e.lacunas).map((c) => c.id) })); }
+      if (e.fase === 'passando') { b.feito = euFiz; b.ws.send(JSON.stringify({ t: 'passar', id: e.mao[0].id })); }
+      if (e.fase === 'votando') { b.feito = euFiz; b.ws.send(JSON.stringify({ t: 'votar', indice: e.minha === 0 ? 1 : 0 })); }
       if (e.fase === 'julgando' && e.eu === e.juiz) { b.feito = euFiz; b.ws.send(JSON.stringify({ t: 'escolher', indice: 0 })); }
     };
   });
   a.ws.send(JSON.stringify({ t: 'config', meta: 3 }));
   a.ws.send(JSON.stringify({ t: 'iniciar' }));
   const e = await fim;
-  assert.ok(e.jogadores.some((j) => j.pontos === 3));
+  assert.ok(e.jogadores.some((j) => j.pontos >= 3));
   srv.encerrar();
 });
 
