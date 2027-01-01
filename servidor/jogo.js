@@ -5,6 +5,7 @@ import { Fama } from './fama.js';
 export const MAO = 7;
 export const MIN_JOGADORES = 3;
 export const MAX_JOGADORES = 10;
+export const FIGURAS = 12; // bonecos, na ordem de jogo/figuras.gd
 export const MAX_CARTAS = 200;
 export const MAX_TEXTO = 140;
 export const MAX_IMAGENS = 60; // por pessoa
@@ -114,22 +115,34 @@ export class Sala {
   // Sem nenhuma pessoa, ou com uma só e nenhum robô, a partida fica parada.
   parada() { return this.online().length < 2 || !this.online().some((j) => !j.robo); }
 
-  entrar(nome) {
+  entrar(nome, figura) {
     const base = limpar(nome, 16) || falha('Escreve teu nome primeiro.');
     // Antes de começar, gente de verdade toma o lugar de um robô.
     const robo = this.fase === 'lobby' && this.jogadores.length >= MAX_JOGADORES && this.jogadores.findLast((j) => j.robo);
     if (robo) this.sair(robo.id);
-    const j = this.sentar(base);
+    const j = this.sentar(base, figura);
     this.dono ??= j.id;
     if (this.fase !== 'lobby' && this.fase !== 'fim') this.completarMao(j);
     return j;
   }
 
-  sentar(base) {
+  // A figura pedida, ou a próxima que ninguém da mesa está usando.
+  figuraLivre(pedida) {
+    const usadas = new Set(this.jogadores.map((j) => j.figura));
+    for (let k = 0; k < FIGURAS; k++) if (!usadas.has((pedida + k) % FIGURAS)) return (pedida + k) % FIGURAS;
+  }
+
+  trocarFigura(id) {
+    const j = this.achar(id);
+    if (this.fase !== 'lobby') falha('Dá pra trocar de boneco só antes de começar.');
+    j.figura = this.figuraLivre((j.figura + 1) % FIGURAS) ?? j.figura;
+  }
+
+  sentar(base, figura) {
     if (this.jogadores.length >= MAX_JOGADORES) falha('A sala está cheia.');
     let final = base;
     for (let n = 2; this.jogadores.some((j) => j.nome.toLowerCase() === final.toLowerCase()); n++) final = `${base} ${n}`;
-    const j = { id: this.proximoId++, token: randomUUID(), nome: final, online: true, pontos: 0, mao: [], perguntas: [], respostas: [] };
+    const j = { id: this.proximoId++, token: randomUUID(), nome: final, figura: this.figuraLivre(Number.isInteger(figura) && figura >= 0 ? figura % FIGURAS : randomInt(FIGURAS)), online: true, pontos: 0, mao: [], perguntas: [], respostas: [] };
     this.jogadores.push(j);
     return j;
   }
@@ -530,7 +543,7 @@ export class Sala {
       minimo: MIN_JOGADORES,
       baralhos: this.opcoes.map(({ id, nome, texto }) => ({ id, nome, texto })),
       nossas: { perguntas: soma('perguntas'), respostas: soma('respostas') },
-      jogadores: this.jogadores.map((j) => ({ id: j.id, nome: j.nome, robo: !!j.robo, pontos: j.pontos, online: j.online, jogou: this.jogadas.has(j.id), pronto: this.pronto(j), ganhou: this.ganhos.get(j.id) ?? 0 })),
+      jogadores: this.jogadores.map((j) => ({ id: j.id, nome: j.nome, figura: j.figura, robo: !!j.robo, pontos: j.pontos, online: j.online, jogou: this.jogadas.has(j.id), pronto: this.pronto(j), ganhou: this.ganhos.get(j.id) ?? 0 })),
       regras: REGRAS, tempos: TEMPOS,
       roleta: REGRAS.filter((r) => this.config.roleta.includes(r.id)), regra: this.regra,
       pergunta: this.pergunta,
