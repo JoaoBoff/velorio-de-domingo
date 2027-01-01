@@ -128,21 +128,20 @@ func _montar_luz() -> void:
 	add_child(s)
 	s.look_at_from_position(Vector3(-0.42, 1.0, 0.34), Vector3.ZERO)
 	s.light_color = Color("ffe3b8")
-	s.light_energy = 0.78
+	s.light_energy = 0.86
 	s.shadow_enabled = true
 	s.shadow_blur = 1.6
 	s.shadow_bias = 0.03
-	s.shadow_normal_bias = 1.2
+	s.shadow_normal_bias = 2.0
 	s.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	s.directional_shadow_max_distance = 9.0
 
 
-## Menos detalhe para aparelho lento: primeiro cai a sombra, depois metade da plateia.
-func aliviar(nivel: int) -> void:
+## Menos detalhe para aparelho lento: some a sombra e metade da plateia.
+func aliviar() -> void:
 	_sol.shadow_enabled = false
-	if nivel >= 2:
-		for mm in _plateia:
-			mm.visible_instance_count = mm.instance_count / 2
+	for mm in _plateia:
+		mm.visible_instance_count = mm.instance_count / 2
 
 
 func _montar_circo() -> void:
@@ -672,7 +671,7 @@ func _process(delta: float) -> void:
 	var foco := smoothstep(0.0, 1.0, _holofote)
 	camera.look_at_from_position(v[0].lerp(_foco, 0.08 * foco) + balanco, v[1].lerp(_foco, 0.17 * foco))
 	camera.fov = v[2]
-	_sol.light_energy = lerpf(0.78, 0.44, foco)
+	_sol.light_energy = lerpf(0.86, 0.48, foco)
 	_facho.visible = foco > 0.01
 	_facho.material_override.set_shader_parameter("forca", foco)
 	camera.h_offset = v[3].x
@@ -723,6 +722,7 @@ func _nova_pessoa(id: Variant, angulo: float, figura: int) -> Dictionary:
 	var h := hash(str(id) + "boneco")
 	var medida := Vector3(0.93 + 0.17 * ((h % 100) / 100.0), 0.95 + 0.09 * ((h / 100 % 100) / 100.0), 1.0)
 	var molde := Node3D.new()
+	medida *= Figuras.TODAS[figura].get("porte", Vector3.ONE) as Vector3
 	molde.scale = medida
 	no.add_child(molde)
 	var boneco := Figuras.montar(figura, molde, float(h % 63))

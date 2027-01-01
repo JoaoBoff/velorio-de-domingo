@@ -71,6 +71,7 @@ var _prazo := 0
 var _tempo_acabou := true
 # Modo leve: 0 é a cena completa, 2 é a mais simples. Sobe sozinho em aparelho lento.
 var _leveza := 0
+var _lentas := 0
 var _quadros := 0
 var _medindo_desde := 0
 
@@ -129,14 +130,15 @@ func _process(d: float) -> void:
 	_mover_etiquetas()
 
 
-## Se em 4 segundos a média fica abaixo de 24 quadros, a cena perde detalhe.
+## Se a média fica abaixo de 24 quadros em duas medidas seguidas de 4 segundos, a cena perde detalhe.
 func _medir(d: float) -> void:
-	if _leveza == 2:
+	if _leveza == 3:
 		return
 	var agora := Time.get_ticks_msec()
 	# No começo os sombreadores ainda estão compilando, e uma aba escondida quase não desenha.
-	if agora < 5000 or d > 0.5:
+	if agora < 8000 or d > 0.5:
 		_medindo_desde = 0
+		_lentas = 0
 		return
 	if _medindo_desde == 0:
 		_medindo_desde = agora
@@ -146,14 +148,21 @@ func _medir(d: float) -> void:
 	if agora - _medindo_desde < 4000:
 		return
 	if _quadros * 1000.0 / (agora - _medindo_desde) < 24.0:
-		_aliviar(_leveza + 1)
+		_lentas += 1
+		if _lentas == 2:
+			_lentas = 0
+			_aliviar(_leveza + 1)
+	else:
+		_lentas = 0
 	_medindo_desde = 0
 
 
+## Primeiro saem a sombra e parte da plateia, só depois a resolução.
+## As bordas nunca ficam sem suavização: é isso que deixa a imagem quadriculada.
 func _aliviar(nivel: int) -> void:
 	_leveza = nivel
-	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
-	mesa.aliviar(nivel)
+	get_viewport().msaa_3d = Viewport.MSAA_2X
+	mesa.aliviar()
 	_largura = 0.0
 	_ajustar()
 
@@ -166,8 +175,9 @@ func _ajustar() -> void:
 	_largura = t.x
 	var novo := t.x < t.y
 	get_window().content_scale_size = Vector2i(430, 760) if novo else Vector2i(1100, 680)
-	# Em telas muito densas o 3D não precisa de todos os pixels; o texto continua nítido.
-	get_viewport().scaling_3d_scale = clampf(sqrt(1600000.0 / maxf(1.0, t.x * t.y)), 0.5, 1.0) * [1.0, 0.8, 0.6][_leveza]
+	# Num celular, de tela muito densa, o 3D não precisa de todos os pixels; o texto continua nítido.
+	var celular := OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios")
+	get_viewport().scaling_3d_scale = clampf(sqrt((1900000.0 if celular else 4200000.0) / maxf(1.0, t.x * t.y)), 0.5, 1.0) * [1.0, 1.0, 0.8, 0.65][_leveza]
 	if novo != retrato:
 		retrato = novo
 		mesa.ajustar(retrato)

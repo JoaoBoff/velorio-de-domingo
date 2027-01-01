@@ -11,7 +11,7 @@ No cliente, `mesa.gd` é a cena 3D (circo, plateia, bonecos, cartas na mesa), `m
 
 ## Bonecos
 
-São 12, três por baralho, na lista `TODAS` de `jogo/figuras.gd`: cores de pele e roupa, olhos, boca e peças de cada um. O corpo e a cabeça são os mesmos para todos, olham para -Z e têm os pés em y = 0. Cada pessoa escolhe o seu na sala, e dois jogadores nunca ficam com o mesmo.
+São 12, três por baralho, na lista `TODAS` de `jogo/figuras.gd`: cores de pele e roupa, medidas, olhos, sobrancelhas, boca e peças de cada um. O corpo e a cabeça são os mesmos para todos, olham para -Z e têm os pés em y = 0. Cada pessoa escolhe o seu na sala, e dois jogadores nunca ficam com o mesmo.
 
 Para criar outro, acrescenta no fim de `TODAS` e aumenta `FIGURAS` em `servidor/jogo.js`. Peça nova se esculpe em `arte/gerar.py`.
 

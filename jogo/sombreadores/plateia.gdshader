@@ -44,5 +44,15 @@ void fragment() {
 	if (dot(n, (INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz) < 0.0) n = -n;
 	float frente = pow(0.5 + 0.5 * dot(n, ate / d), 2.0);
 	float vaza = 1.0 / (1.0 + pow(d * 0.27, 3.0));
-	ALBEDO = c * (vec3(0.16, 0.12, 0.20) + vec3(1.5, 0.95, 0.62) * frente * vaza);
+	vec3 luz = vec3(0.16, 0.12, 0.20) + vec3(1.5, 0.95, 0.62) * frente * vaza;
+	if (gente > 0.5) {
+		// Gente no escuro: o volume quase some e as lâmpadas do varal desenham cabeça e ombros.
+		vec3 olhar = (INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz;
+		float borda = pow(1.0 - clamp(abs(dot(n, olhar)), 0.0, 1.0), 2.2) * smoothstep(-0.1, 0.8, n.y);
+		c *= mix(vec3(0.45, 0.35, 0.50), vec3(1.0), COLOR.r);
+		c = c * luz * vec3(0.95, 0.90, 1.05) + vec3(0.75, 0.38, 0.20) * borda * (0.35 + 0.9 * vaza) * 0.95;
+		ALBEDO = c;
+	} else {
+		ALBEDO = c * luz;
+	}
 }
