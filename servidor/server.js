@@ -32,13 +32,14 @@ function medirJpeg(b) {
 function carregarArquivos(pasta) {
   const mapa = new Map();
   if (!fs.existsSync(pasta)) return mapa;
-  for (const nome of fs.readdirSync(pasta)) {
+  for (const local of fs.readdirSync(pasta, { recursive: true })) {
+    const nome = local.split(path.sep).join('/');
     const ext = path.extname(nome);
     if (nome.endsWith('.import') || !fs.statSync(path.join(pasta, nome)).isFile()) continue;
     const corpo = fs.readFileSync(path.join(pasta, nome));
     mapa.set('/' + nome, {
       corpo,
-      gzip: ext === '.png' ? null : zlib.gzipSync(corpo, { level: 6 }),
+      gzip: ['.png', '.scn'].includes(ext) ? null : zlib.gzipSync(corpo, { level: 6 }),
       tipo: TIPOS[ext] ?? 'application/octet-stream',
       etag: `"${createHash('sha256').update(corpo).digest('hex').slice(0, 20)}"`,
     });

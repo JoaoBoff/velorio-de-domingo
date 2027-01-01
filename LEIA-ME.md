@@ -5,15 +5,23 @@ Jogo de cartas de humor pesado para 3 a 10 pessoas, no navegador (PC e celular).
 - `jogo/`: cliente em Godot 4.8
 - `servidor/`: salas e regras em Node, e também entrega o jogo pronto (`servidor/public`)
 - `servidor/baralhos/`: baralhos que vêm com o jogo
-- `arte/gerar.py`: esculpe os bonecos, as peças deles (chapéu, bigode, óculos) e a plateia. `python3 arte/gerar.py bigode` refaz só uma peça
+- `arte/mamulengo/`: o pacote dos bonecos, com o guia de estilo (`ESTILO.md`), as referências e o código que faz os modelos
+- `arte/gerar.py`: esculpe a plateia e as flores das coroas
 
 No cliente, `mesa.gd` é a cena 3D (circo, plateia, bonecos, cartas na mesa), `main.gd` são as telas por cima dela e `recorte.gd` é o papel recortado dos botões e painéis.
 
 ## Bonecos
 
-São 12, três por baralho, na lista `TODAS` de `jogo/figuras.gd`: cores de pele e roupa, medidas, olhos, sobrancelhas, boca e peças de cada um. O corpo e a cabeça são os mesmos para todos, olham para -Z e têm os pés em y = 0. Cada pessoa escolhe o seu na sala, e dois jogadores nunca ficam com o mesmo.
+São 13, do pacote Mamulengo, com o banco e a mesa. Os modelos ficam em `jogo/bonecos/*.glb` e entram prontos, sem remodelar. Antes de mexer em qualquer arte, lê `arte/mamulengo/ESTILO.md`: toda arte nova segue aquele guia.
 
-Para criar outro, acrescenta no fim de `TODAS` e aumenta `FIGURAS` em `servidor/jogo.js`. Peça nova se esculpe em `arte/gerar.py`.
+- `figuras.gd` é a lista (arquivo, nome e altura). Cada pessoa escolhe o seu na sala, e dois jogadores nunca ficam com o mesmo.
+- `boneco.gd` senta o boneco no banco, toca as animações do modelo (`parado`, `falando`, `rindo`, `venceu`, `perdeu`) e prende o leque na mão.
+- `teatro.gd` é a luz do guia.
+- No navegador cada boneco é baixado só quando senta à mesa, de `servidor/public/bonecos`.
+
+A mesa de teste (`arte/mamulengo/modelos/jogo/mesa.html`) procura os modelos numa pasta `glb` ao lado dela: copia `jogo/bonecos` para lá antes de abrir.
+
+Para criar outro, segue `arte/mamulengo/modelos/jogo/LEIAME.md`, põe o `.glb` em `jogo/bonecos` com o mesmo importador dos outros (`importar.gd`; copia o `.import` de um deles), acrescenta no fim de `TODAS`, aumenta `FIGURAS` em `servidor/jogo.js` e inclui o arquivo em `exclude_filter`, no `export_presets.cfg`.
 
 As cartas com nível são desenhadas por `sombreadores/carta_especial.gdshader` (borda, fundo e brilho), e `subida.gd` é a animação de quando uma carta vira épica ou lendária.
 
@@ -81,9 +89,9 @@ Testes: `npm test`.
 
 ## Depois de mexer no Godot
 
-Exporta de novo (preset "Web"), que grava em `servidor/public`:
+Exporta de novo, que grava em `servidor/public`:
 
-    godot --headless --path jogo --export-release Web
+    arte/exportar_web.sh
 
 ## Publicar no Coolify
 

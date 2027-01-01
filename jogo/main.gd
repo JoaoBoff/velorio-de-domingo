@@ -16,7 +16,9 @@ const NIVEIS := [
 	["Lendária", Color("ffb52e"), Color("2e1503"), Color("ffe2a0")],
 ]
 ## Cor das costas da carta em cada baralho. Os outros usam a brasa.
-const VERSOS := {"firma": Color("2c5c8f"), "boteco": Color("2e7a4f"), "apocalipse": Color("6b3d94")}
+## A cor do anel no verso das cartas.
+const VERSOS := {"firma": Color("3f8fb0"), "boteco": Color("4fa36b"), "apocalipse": Color("c1362c")}
+const OURO := Color("e0ac3c")
 const ESPECIAL := preload("res://sombreadores/carta_especial.gdshader")
 const ARQUIVO := "user://cartas.json"
 const PASTA_IMAGENS := "user://imagens/"
@@ -563,8 +565,11 @@ func _face(dados: Dictionary, pergunta: bool, tam: Vector2, animada := true) -> 
 		p.clip_contents = true
 	p.add_theme_stylebox_override("panel", s)
 	if not pergunta and dados.get("oculta", false):
-		s.bg_color = BRASA
-		p.draw.connect(func() -> void: _margarida(p, p.size / 2, p.size.x * 0.13, PAPEL, CERVEJA))
+		s.bg_color = Color("17141c")
+		var anel: Color = VERSOS.get(estado.config.baralho, OURO)
+		p.draw.connect(func() -> void:
+			p.draw_rect(Rect2(Vector2.ZERO, p.size).grow(-p.size.x * 0.05), Color("e9e2cf"), false, p.size.x * 0.035, true)
+			p.draw_circle(p.size / 2, p.size.x * 0.19, anel, false, p.size.x * 0.06, true))
 		return p
 	var v := _coluna(int(tam.x * 0.04))
 	v.mouse_filter = MOUSE_FILTER_IGNORE
@@ -869,7 +874,7 @@ func _desenhar() -> void:
 func _por_cena() -> void:
 	var sala := tela == "sala" and not estado.is_empty()
 	if sala:
-		mesa.vestir_cartas(VERSOS.get(estado.config.baralho, BRASA))
+		mesa.vestir_cartas(VERSOS.get(estado.config.baralho, OURO))
 		mesa.mostrar(estado)
 	elif estado.is_empty():
 		mesa.enfeitar()
@@ -941,15 +946,21 @@ func _mover_etiquetas() -> void:
 	if not retrato and not estado.is_empty():
 		comeco = 302.0 if estado.fase == "lobby" else 362.0
 	var fim := get_viewport_rect().size.x - 6
+	# E, na sala, o painel da direita também.
+	if not retrato and not estado.is_empty() and estado.fase == "lobby":
+		fim -= 334
 	var postas: Array[Rect2] = []
 	for f in fs:
 		var alvo := mesa.acima_de(f.get_meta("id")) - Vector2(f.size.x / 2, f.size.y)
 		var r := Rect2(Vector2(clampf(alvo.x, comeco, maxf(comeco, fim - f.size.x)), alvo.y), f.size)
-		# Se já tem uma plaquinha ali, sobe até achar espaço.
+		# Se já tem uma plaquinha ali, sobe até achar espaço. Sem espaço em cima, vai para o lado.
 		for vez in fs.size():
 			for q in postas:
 				if r.grow(1).intersects(q):
-					r.position.y = q.position.y - r.size.y - 3
+					if q.position.y - r.size.y - 3 >= 4:
+						r.position.y = q.position.y - r.size.y - 3
+					else:
+						r.position = Vector2(q.end.x + 3, maxf(4, r.position.y))
 		r.position.y = maxf(4, r.position.y)
 		postas.append(r)
 		f.position = r.position

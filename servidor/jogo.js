@@ -5,7 +5,7 @@ import { Fama } from './fama.js';
 export const MAO = 7;
 export const MIN_JOGADORES = 3;
 export const MAX_JOGADORES = 10;
-export const FIGURAS = 12; // bonecos, na ordem de jogo/figuras.gd
+export const FIGURAS = 13; // bonecos, na ordem de jogo/figuras.gd
 export const MAX_CARTAS = 200;
 export const MAX_TEXTO = 140;
 export const MAX_IMAGENS = 60; // por pessoa

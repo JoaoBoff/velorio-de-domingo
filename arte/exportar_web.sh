@@ -1,0 +1,15 @@
+#!/bin/sh
+# Exporta o jogo para servidor/public. Os bonecos vão em arquivos separados, em public/bonecos,
+# e o navegador só baixa os que sentaram à mesa.
+set -e
+cd "$(dirname "$0")/.."
+godot --headless --path jogo --import
+mkdir -p servidor/public/bonecos
+rm -f servidor/public/bonecos/*.scn
+for glb in jogo/bonecos/*.glb; do
+	nome=$(basename "$glb" .glb)
+	case $nome in banco|mesa) continue ;; esac
+	cena=$(sed -n 's|^path="res://\(.*\)"$|\1|p' "$glb.import")
+	cp "jogo/$cena" "servidor/public/bonecos/$nome.scn"
+done
+godot --headless --path jogo --export-release Web
