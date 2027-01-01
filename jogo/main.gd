@@ -58,6 +58,10 @@ var _reveladas := ""
 var rolagem: ScrollContainer
 var roleta: Roleta
 var subida: Subida
+## O pódio já está na tela.
+var no_podio := false
+var cartaz: Cartaz
+var cortina: ColorRect
 var _aviso_ate := 0.0
 # Partes do editor que mudam sem recriar o campo de texto.
 var _ed_campo: LineEdit
@@ -107,6 +111,11 @@ func _ready() -> void:
 	palco.set_anchors_preset(PRESET_FULL_RECT)
 	palco.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(palco)
+	cortina = ColorRect.new()
+	cortina.color = Color(Teatro.FUNDO.darkened(0.5), 0.0)
+	cortina.set_anchors_preset(PRESET_FULL_RECT)
+	cortina.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(cortina)
 	aviso = Label.new()
 	aviso.custom_minimum_size.x = 380
 	aviso.set_anchors_and_offsets_preset(PRESET_CENTER_TOP)
@@ -223,6 +232,7 @@ func _ao_receber(m: Dictionary) -> void:
 		"outra_aba":
 			rede.retomada = {}
 			estado = {}
+			_por_no_podio(false)
 			if is_instance_valid(roleta):
 				roleta.queue_free()
 			tela = "inicio"
@@ -259,21 +269,63 @@ func _ao_receber(m: Dictionary) -> void:
 				_mostrar_subida()
 			elif antes.get("rodada") != m.rodada and is_instance_valid(subida):
 				subida.queue_free()
+			_cuidar_do_podio(antes)
 			_redesenhar()
+
+
+## No fim, a mesa vê quem ganhou a rodada e só depois as luzes apagam e acendem no pódio.
+func _cuidar_do_podio(antes: Dictionary) -> void:
+	if estado.fase != "fim":
+		_por_no_podio(false)
+		return
+	if no_podio or antes.get("fase") == "fim":
+		return
+	if antes.is_empty():
+		_por_no_podio(true)
+		return
+	var codigo: String = estado.codigo
+	await get_tree().create_timer(3.6).timeout
+	while is_instance_valid(subida):
+		await get_tree().process_frame
+	if estado.get("fase") != "fim" or estado.codigo != codigo:
+		return
+	var t := create_tween()
+	t.tween_property(cortina, "color:a", 1.0, 0.45)
+	t.tween_callback(func() -> void:
+		if estado.get("fase") == "fim":
+			_por_no_podio(true)
+			_redesenhar())
+	t.tween_interval(0.35)
+	t.tween_property(cortina, "color:a", 0.0, 0.7)
+
+
+func _por_no_podio(sim: bool) -> void:
+	no_podio = sim
+	mesa.podio(sim)
+	if not sim and is_instance_valid(cartaz):
+		cartaz.queue_free()
 
 
 func _girar_roleta() -> void:
 	if is_instance_valid(roleta):
 		roleta.queue_free()
-	roleta = Roleta.new(estado.roleta, estado.regra)
+	roleta = Roleta.new(estado.roleta, estado.regra, mesa)
 	add_child(roleta)
+	_esconder_mesa(true)
+	roleta.tree_exiting.connect(_esconder_mesa.bind(false))
 	move_child(aviso, -1)
 
 
-## Só resposta única e lendária param a mesa. A rara fica na faixa de aviso, e a pergunta também:
-## o pacote tem uma pergunta só, então ela não muda de cara.
+## Com a roleta na frente, as cartas e as plaquinhas esperam.
+func _esconder_mesa(sim: bool) -> void:
+	for c in [palco, etiquetas]:
+		c.visible = true
+		create_tween().tween_property(c, "modulate:a", 0.0 if sim else 1.0, 0.25)
+
+
+## Só carta única e lendária param a mesa. A rara fica na faixa de aviso.
 func _mostrar_subida() -> void:
-	var grandes: Array = estado.subiram.filter(func(c: Dictionary) -> bool: return int(c.nivel) >= 2 and not c.get("pergunta", false))
+	var grandes: Array = estado.subiram.filter(func(c: Dictionary) -> bool: return int(c.nivel) >= 2)
 	if grandes.is_empty():
 		return
 	var c: Dictionary = grandes[0]
@@ -296,6 +348,7 @@ func _voltar_ao_inicio() -> void:
 	rede.retomada = {}
 	_guardar_sessao("")
 	estado = {}
+	_por_no_podio(false)
 	_envios.clear()
 	_texturas.clear()
 	tela = "inicio"
@@ -709,14 +762,12 @@ func _faixa_subiu(carta: Dictionary) -> Control:
 	s.content_margin_left = 14
 	s.content_margin_right = 14
 	p.add_theme_stylebox_override("panel", s)
-	var frase := "Esta pergunta virou %s" % nivel[0].to_lower()
-	if not carta.get("pergunta", false):
-		# No celular, o aviso precisa caber numa linha para não cobrir as plaquinhas.
-		var limite := 22 if retrato else 48
-		var t: String = carta.texto if carta.texto != "" else "carta de imagem"
-		if t.length() > limite:
-			t = t.left(limite - 2).strip_edges() + "..."
-		frase = "Carta virou %s: %s" % [nivel[0].to_lower(), t]
+	# No celular, o aviso precisa caber numa linha para não cobrir as plaquinhas.
+	var limite := 22 if retrato else 48
+	var t: String = carta.texto if carta.texto != "" else "carta de imagem"
+	if t.length() > limite:
+		t = t.left(limite - 2).strip_edges() + "..."
+	var frase := "Carta virou %s: %s" % [nivel[0].to_lower(), t]
 	p.add_child(_texto(frase, 15 if retrato else 17, nivel[2]))
 	return p
 
@@ -763,6 +814,8 @@ func _desenhar() -> void:
 				m.add_child(_texto("Entrando na sala...", 22))
 			elif estado.fase == "lobby":
 				_tela_lobby(m)
+			elif no_podio:
+				_tela_podio(m)
 			else:
 				_tela_jogo(m)
 		_: _tela_inicio(m)
@@ -778,7 +831,7 @@ func _desenhar() -> void:
 func _por_cena() -> void:
 	var sala := tela == "sala" and not estado.is_empty()
 	if sala:
-		mesa.mostrar(estado)
+		mesa.mostrar(estado, _prazo)
 	elif estado.is_empty():
 		mesa.enfeitar()
 	veu.visible = tela in ["editor", "ajustes"]
@@ -795,7 +848,7 @@ func _por_etiquetas() -> void:
 	for j in estado.jogadores:
 		# No celular a sala tem pouco espaço: só o próprio boneco leva plaquinha.
 		var eu := int(j.id) == int(estado.eu)
-		if (eu or not retrato) if estado.fase == "lobby" else not eu:
+		if (eu or not retrato) if estado.fase == "lobby" else (not mesa.de_fora(int(j.id)) if no_podio else not eu):
 			var p := _etiqueta(j)
 			p.set_meta("id", int(j.id))
 			p.position = Vector2(-999, -999)
@@ -804,7 +857,7 @@ func _por_etiquetas() -> void:
 
 func _etiqueta(j: Dictionary) -> Control:
 	var lobby: bool = estado.fase == "lobby"
-	var juiz: bool = not lobby and j.id == estado.juiz
+	var juiz: bool = not lobby and not no_podio and j.id == estado.juiz
 	var p := PanelContainer.new()
 	p.mouse_filter = MOUSE_FILTER_IGNORE
 	var s := Recorte.novo(CERVEJA if juiz else PAPEL, 12, 4, 0.8, 0.3)
@@ -826,7 +879,7 @@ func _etiqueta(j: Dictionary) -> Control:
 		nota = "juiz"
 	if j.online and not lobby and j.pronto and (not juiz or estado.fase == "passando") and estado.fase in ["passando", "jogando", "votando"]:
 		nota = {"passando": "passou", "jogando": "jogou", "votando": "votou"}[estado.fase]
-	elif not lobby and int(j.ganhou) != 0:
+	elif not lobby and not no_podio and int(j.ganhou) != 0:
 		nota = "%s%d" % ["+" if j.ganhou > 0 else "−", absi(int(j.ganhou))]
 	# Com a mesa cheia, no celular só cabem o nome e os pontos.
 	if cheia and int(j.id) != int(estado.eu):
@@ -848,11 +901,15 @@ func _mover_etiquetas() -> void:
 	# No PC, a coluna da esquerda ocupa o canto de cima.
 	var comeco := 6.0
 	if not retrato and not estado.is_empty():
-		comeco = 302.0 if estado.fase == "lobby" else 362.0
+		comeco = 302.0 if estado.fase == "lobby" else (6.0 if no_podio else 362.0)
 	var fim := get_viewport_rect().size.x - 6
 	# E, na sala, o painel da direita também.
 	if not retrato and not estado.is_empty() and estado.fase == "lobby":
 		fim -= 334
+	elif not retrato and no_podio:
+		fim -= 350
+	# No pódio, o nome de quem venceu a noite ocupa o topo.
+	var teto := 68.0 if no_podio else 4.0
 	var postas: Array[Rect2] = []
 	for f in fs:
 		var alvo := mesa.acima_de(f.get_meta("id")) - Vector2(f.size.x / 2, f.size.y)
@@ -861,11 +918,11 @@ func _mover_etiquetas() -> void:
 		for vez in fs.size():
 			for q in postas:
 				if r.grow(1).intersects(q):
-					if q.position.y - r.size.y - 3 >= 4:
+					if q.position.y - r.size.y - 3 >= teto:
 						r.position.y = q.position.y - r.size.y - 3
 					else:
-						r.position = Vector2(q.end.x + 3, maxf(4, r.position.y))
-		r.position.y = maxf(4, r.position.y)
+						r.position = Vector2(q.end.x + 3, maxf(teto, r.position.y))
+		r.position.y = maxf(teto, r.position.y)
 		postas.append(r)
 		f.position = r.position
 
@@ -1373,6 +1430,95 @@ func _tela_jogo(m: Control) -> void:
 	if retrato:
 		pilha.add_child(acoes)
 	_por_etiquetas()
+
+
+## O fim da noite: o pódio no palco e as melhores respostas do lado (no celular, embaixo).
+func _tela_podio(m: Control) -> void:
+	var titulo := _texto("%s o velório!" % _campeoes(), 28 if retrato else 38, CERVEJA, true)
+	titulo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	titulo.add_theme_color_override("font_outline_color", TINTA)
+	titulo.add_theme_constant_override("outline_size", 11)
+	var recado := _texto("As melhores respostas da noite", 19 if retrato else 20, PAPEL, true)
+	recado.add_theme_color_override("font_outline_color", TINTA)
+	recado.add_theme_constant_override("outline_size", 9)
+	var tam := Vector2(150, 210) if retrato else Vector2(140, 196)
+	var grupos := []
+	for g in estado.melhores:
+		var v := _coluna(0)
+		v.size_flags_horizontal = SIZE_SHRINK_CENTER
+		v.mouse_filter = MOUSE_FILTER_PASS
+		var par := _linha(8)
+		par.mouse_filter = MOUSE_FILTER_PASS
+		for c in _piada(g, tam):
+			par.add_child(c)
+		v.add_child(par)
+		v.add_child(_nome_na_carta(g.autor, false))
+		grupos.append(v)
+	var acoes := _linha(10)
+	acoes.add_child(_botao("Sair", _sair, false))
+	var dono: bool = estado.eu == estado.dono
+	var mandar := _botao("Mandar no grupo", _abrir_cartaz, not dono)
+	mandar.size_flags_horizontal = SIZE_EXPAND_FILL
+	acoes.add_child(mandar)
+	var outra: Button
+	if dono:
+		outra = _botao("De novo" if retrato else "Jogar de novo", func() -> void: rede.enviar({"t": "denovo"}))
+	if retrato:
+		var pilha := _coluna(6)
+		pilha.mouse_filter = MOUSE_FILTER_IGNORE
+		m.add_child(pilha)
+		if outra:
+			acoes.add_child(outra)
+		for c in [titulo, _vao(), recado]:
+			pilha.add_child(c)
+		rolagem = _fileira(grupos, tam.y + 44)
+		pilha.add_child(rolagem)
+		pilha.add_child(acoes)
+	else:
+		var lados := _linha(20)
+		lados.mouse_filter = MOUSE_FILTER_IGNORE
+		m.add_child(lados)
+		titulo.size_flags_horizontal = SIZE_EXPAND_FILL
+		titulo.size_flags_vertical = SIZE_SHRINK_BEGIN
+		lados.add_child(titulo)
+		var coluna := _coluna(10)
+		coluna.size_flags_horizontal = SIZE_FILL
+		coluna.custom_minimum_size.x = 322
+		lados.add_child(coluna)
+		coluna.add_child(recado)
+		var mural := HFlowContainer.new()
+		mural.alignment = FlowContainer.ALIGNMENT_CENTER
+		mural.mouse_filter = MOUSE_FILTER_PASS
+		mural.add_theme_constant_override("h_separation", 8)
+		mural.add_theme_constant_override("v_separation", 10)
+		for g in grupos:
+			mural.add_child(g)
+		rolagem = _rolar(mural)
+		coluna.add_child(rolagem)
+		coluna.add_child(acoes)
+		if outra:
+			coluna.add_child(outra)
+	_por_etiquetas()
+
+
+## Uma resposta da noite: a pergunta já respondida e, quando a resposta tem foto, a carta dela do lado.
+func _piada(g: Dictionary, tam: Vector2) -> Array:
+	var lista := [Carta.new("pergunta", tam, _trechos(g.pergunta, g.cartas))]
+	# Pergunta sem lacuna não mostra a resposta, então a carta vai junto.
+	if not g.pergunta.contains("____") or g.cartas.any(func(c: Dictionary) -> bool: return _imagem_de(c) != ""):
+		for c in g.cartas:
+			lista.append(_face(c, false, tam))
+	return lista
+
+
+func _abrir_cartaz() -> void:
+	if is_instance_valid(cartaz):
+		return
+	var ordem: Array = estado.jogadores.duplicate()
+	ordem.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.pontos > b.pontos)
+	cartaz = Cartaz.new(self, "%s o velório!" % _campeoes(), ordem, estado.melhores)
+	add_child(cartaz)
+	move_child(aviso, -1)
 
 
 func _nome_na_carta(nome: String, venceu: bool) -> Control:

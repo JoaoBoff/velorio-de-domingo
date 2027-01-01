@@ -100,6 +100,7 @@ export class Sala {
     this.vencedores = []; // autores das jogadas escolhidas
     this.ganhos = new Map(); // pontos que cada um ganhou ou perdeu na rodada
     this.subiram = []; // cartas que subiram de nível na rodada
+    this.noite = []; // as respostas que venceram cada rodada, para o pódio
     this.regra = null;
     this.passadas = new Map(); // quem passa -> id da carta, que fica na mão até todos escolherem
     this.votos = new Map(); // quem vota -> autor da jogada
@@ -452,10 +453,15 @@ export class Sala {
     const juiz = this.regra === 'propina' && this.achar(this.juiz);
     if (juiz) this.pontuar(juiz, 1);
     this.subiram = this.fama.registrar(
-      this.pergunta,
       [...this.jogadas].map(([a, cartas]) => ({ cartas, venceu: autores.includes(a) })),
       this.regra !== 'sorteio' && !this.automatica,
     );
+    for (const a of autores) {
+      this.noite.push({
+        pergunta: this.pergunta, cartas: this.jogadas.get(a).map(({ texto, imagem }) => ({ texto, imagem })), autor: this.achar(a)?.nome ?? 'Quem saiu',
+        escolhida: this.regra !== 'sorteio' && !this.automatica, votos: this.regra === 'mesa' ? this.contarVotos(a) : 0,
+      });
+    }
     for (const cartas of this.jogadas.values()) this.descarte.push(...cartas);
     this.fase = this.jogadores.some((j) => j.pontos >= this.config.meta) ? 'fim' : 'resultado';
   }
@@ -530,6 +536,17 @@ export class Sala {
     this.limparImagens();
   }
 
+  // As três respostas que aparecem no pódio. Primeiro as que alguém escolheu de verdade, depois as de
+  // nível mais alto, as mais votadas e as mais recentes.
+  melhores() {
+    const nota = (m) => [m.escolhida ? 1 : 0, Math.max(...m.cartas.map((c) => this.fama.nivelResposta(c))), m.votos, m.ordem];
+    return this.noite
+      .map((m, ordem) => ({ ...m, ordem }))
+      .sort((a, b) => { const x = nota(a), y = nota(b); const i = x.findIndex((v, k) => v !== y[k]); return i < 0 ? 0 : y[i] - x[i]; })
+      .slice(0, 3)
+      .map(({ pergunta, cartas, autor }) => ({ pergunta, autor, cartas: cartas.map((c) => ({ ...c, nivel: this.fama.nivelResposta(c) })) }));
+  }
+
   // Cada pessoa recebe só o que pode ver: ninguém recebe a mão dos outros,
   // e os autores das respostas só aparecem depois da escolha.
   estadoPara(id) {
@@ -547,8 +564,8 @@ export class Sala {
       regras: REGRAS, tempos: TEMPOS,
       roleta: REGRAS.filter((r) => this.config.roleta.includes(r.id)), regra: this.regra,
       pergunta: this.pergunta,
-      nivelPergunta: this.pergunta ? this.fama.nivelPergunta(this.pergunta) : 0,
       subiram: this.subiram,
+      melhores: this.fase === 'fim' ? this.melhores() : [],
       lacunas: this.quantas(),
       mao: this.regra === 'cegas' && this.fase === 'jogando' ? eu.mao.map(({ id }) => ({ id, texto: '', oculta: true })) : eu.mao.map(comNivel),
       jogadas: ['julgando', 'votando'].includes(this.fase) || revelado

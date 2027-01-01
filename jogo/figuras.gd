@@ -25,7 +25,11 @@ static var _cenas := {}
 ## A cena do boneco. No navegador cada um é baixado só quando senta à mesa (uns 2 MB), por isso é
 ## preciso esperar. Devolve null se o download falhar.
 static func buscar(qual: int, quem: Node) -> PackedScene:
-	var nome: String = TODAS[qual % TODAS.size()].arquivo
+	return await peca(TODAS[qual % TODAS.size()].arquivo, quem)
+
+
+## O mesmo, para qualquer modelo de `bonecos/`, como a roleta e o pódio.
+static func peca(nome: String, quem: Node) -> PackedScene:
 	# Quem pediu pode sair da mesa no meio do download, então só a árvore é guardada.
 	var arvore := quem.get_tree()
 	while _cenas.get(nome, 0) is String:

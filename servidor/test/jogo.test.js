@@ -443,8 +443,8 @@ test('pela rede: enviar e baixar imagem', async () => {
 });
 
 // Uma rodada disputada por três cartas, em que a primeira ganha ou perde.
-const rodada = (f, carta, venceu, pergunta = 'P?', disputada = true) =>
-  f.registrar(pergunta, [{ cartas: [{ texto: carta }], venceu }, { cartas: [{ texto: 'x' + Math.random() }], venceu: !venceu }, { cartas: [{ texto: 'y' + Math.random() }], venceu: false }], disputada);
+const rodada = (f, carta, venceu, disputada = true) =>
+  f.registrar([{ cartas: [{ texto: carta }], venceu }, { cartas: [{ texto: 'x' + Math.random() }], venceu: !venceu }, { cartas: [{ texto: 'y' + Math.random() }], venceu: false }], disputada);
 
 test('fama: resposta que sempre vence vira lendária e desce se começar a perder', () => {
   const f = new Fama();
@@ -462,20 +462,10 @@ test('fama: ganhar na média da sorte, no sorteio ou sem adversário não dá n�
   for (let i = 0; i < 30; i++) rodada(f, 'A', i % 3 === 0);
   assert.equal(f.nivelResposta({ texto: 'A' }), 0);
   for (let i = 0; i < 5; i++) {
-    rodada(f, 'B', true, 'P?', false);
-    f.registrar('P?', [{ cartas: [{ texto: 'C' }], venceu: true }], true);
+    rodada(f, 'B', true, false);
+    f.registrar([{ cartas: [{ texto: 'C' }], venceu: true }], true);
   }
   assert.equal(f.nivelResposta({ texto: 'B' }) + f.nivelResposta({ texto: 'C' }), 0);
-});
-
-test('fama: pergunta em que sempre sai lendária também vira lendária', () => {
-  const f = new Fama();
-  for (let i = 0; i < 3; i++) rodada(f, 'A', true, 'outra');
-  assert.equal(f.nivelPergunta('Q'), 0);
-  const subidas = [1, 2, 3].map(() => rodada(f, 'A', true, 'Q').find((c) => c.pergunta)?.nivel);
-  assert.deepEqual(subidas, [1, 2, 3]);
-  for (let i = 0; i < 4; i++) rodada(f, 'qualquer' + i, true, 'Q');
-  assert.equal(f.nivelPergunta('Q'), 2, 'sem lendária na maioria das rodadas, desce');
 });
 
 test('fama: a sala registra as rodadas e manda o nível para cada um', () => {
@@ -488,7 +478,7 @@ test('fama: a sala registra as rodadas e manda o nível para cada um', () => {
   s.escolher(s.juiz, 0);
   const e = s.estadoPara(1);
   assert.equal(e.jogadas[0].cartas[0].nivel, 3);
-  assert.deepEqual(e.subiram.map((c) => [c.texto, c.nivel]), [[carta.texto, 3], [s.pergunta, 1]]);
+  assert.deepEqual(e.subiram.map((c) => [c.texto, c.nivel]), [[carta.texto, 3]]);
   s.proxima();
   assert.deepEqual(s.estadoPara(1).subiram, []);
   const parada = montar(3);
@@ -496,7 +486,7 @@ test('fama: a sala registra as rodadas e manda o nível para cada um', () => {
   jogarTodos(parada);
   parada.automatica = true;
   parada.escolher(parada.juiz, 0);
-  assert.equal(parada.fama.registros.size, 1, 'escolha do relógio só conta para a pergunta');
+  assert.equal(parada.fama.registros.size, 0, 'escolha do relógio não conta');
   const cega = montar(3, 'cegas');
   cega.iniciar(1);
   assert.ok(cega.estadoPara(1).mao.every((c) => c.nivel === undefined), 'às cegas não entrega o nível');
@@ -509,6 +499,8 @@ test('fama: fica no arquivo, sem o texto das cartas, e aguenta arquivo estragado
   f.gravar();
   assert.ok(!fs.readFileSync(arquivo, 'utf8').includes('segredo'));
   assert.equal(new Fama(arquivo).nivelResposta({ texto: 'segredo' }), 3);
+  fs.writeFileSync(arquivo, '{"pantiga":[3,2],"rnova":[3,3,1]}');
+  assert.deepEqual([...new Fama(arquivo).registros.keys()], ['rnova'], 'pergunta não tem mais nível');
   fs.writeFileSync(arquivo, '{"r');
   assert.equal(new Fama(arquivo).registros.size, 0);
   assert.ok(fs.existsSync(arquivo + '.estragado'));
@@ -624,7 +616,7 @@ test('cada boneco tem o seu arquivo para o navegador baixar', async () => {
   const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'bonecos-'));
   fs.cpSync(new URL('../public/bonecos', import.meta.url), path.join(pasta, 'bonecos'), { recursive: true });
   const nomes = fs.readdirSync(path.join(pasta, 'bonecos'));
-  assert.equal(nomes.length, FIGURAS);
+  assert.equal(nomes.length, FIGURAS + 3, 'os bonecos, mais a roleta, a roda e o pódio');
   const srv = criarServidor({ pasta });
   await new Promise((ok) => srv.listen(0, ok));
   try {
@@ -635,4 +627,27 @@ test('cada boneco tem o seu arquivo para o navegador baixar', async () => {
     srv.close();
     fs.rmSync(pasta, { recursive: true });
   }
+});
+
+test('pódio: no fim vão as três melhores respostas da noite, e antes disso nenhuma', () => {
+  const s = montar(4);
+  s.configurar(1, { meta: 5, roleta: [] });
+  s.iniciar(1);
+  let rodadas = 0;
+  while (s.fase !== 'fim') {
+    jogarTodos(s);
+    assert.deepEqual(s.estadoPara(1).melhores, []);
+    if (++rodadas === 2) for (let i = 0; i < 3; i++) rodada(s.fama, s.jogadas.get(s.ordem[0])[0].texto, true);
+    s.automatica = rodadas === 1;
+    s.escolher(s.juiz, 0);
+    if (s.fase !== 'fim') s.proxima();
+  }
+  assert.ok(rodadas >= 5);
+  const { melhores } = s.estadoPara(1);
+  assert.equal(melhores.length, 3);
+  assert.equal(melhores[0].cartas[0].nivel, 3, 'a lendária vem primeiro');
+  assert.equal(melhores[1].pergunta, s.pergunta, 'depois, a mais recente');
+  assert.ok(melhores.every((m) => m.autor && m.cartas.length));
+  s.denovo(1);
+  assert.deepEqual(s.noite, []);
 });

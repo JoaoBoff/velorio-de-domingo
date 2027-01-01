@@ -29,7 +29,6 @@ Também é do pacote: antes de mexer, lê `arte/mamulengo/cartas/ESTETICA-CARTAS
 
 - `carta.gd` monta a carta: imagem, texto em Zilla Slab na maior letra que cabe, reflexo, resplendor, cintilar, inclinação e virada. Os efeitos estão em `sombreadores/carta_arte.gdshader` e `raios.gdshader`.
 - `mesa.gd` usa as mesmas imagens nas cartas 3D, e `subida.gd` é a animação de quando uma resposta vira única ou lendária.
-- O pacote tem uma pergunta só, então pergunta com nível não muda de cara: o aviso escrito é que conta.
 
 ## Baralhos
 
@@ -61,12 +60,27 @@ Em "Minhas cartas", o botão **Importar** abre um arquivo `.json` neste formato:
 
 Toda rodada começa com a roleta, que sorteia uma regra para a mesa (nunca a mesma duas vezes seguidas). As regras estão na lista `REGRAS`, em `servidor/jogo.js`. Para tirar uma do jogo, basta apagar a linha dela. Quem cria a sala escolhe em **Ajustes** quais delas entram na partida, ou joga sem roleta.
 
+A roleta é um modelo 3D que desce da lona (`jogo/roda.gd`). As fatias são pintadas na hora, com as regras da sala.
+
+## Pódio
+
+No fim da partida a mesa dá lugar ao pódio, com os três primeiros, e às melhores respostas da noite (`melhores`, em `servidor/jogo.js`): primeiro as de nível mais alto, depois as mais votadas e as mais recentes. Resposta decidida no sorteio ou pelo relógio só entra se faltar. **Mandar no grupo** monta uma imagem (`jogo/cartaz.gd`), que o celular compartilha e o computador baixa.
+
+## Bonecos que reagem
+
+Quem já jogou encara quem está demorando depois de 40% do tempo e começa a bater na mesa depois de 62% (`_apressar`, em `jogo/mesa.gd`). Quando as respostas viram, alguns riem.
+
+## Peças de cenário
+
+A roleta e o pódio saem de `arte/mamulengo/modelos/jogo/cenario.py`, com o mesmo kit dos bonecos. Para refazer, com o Blender 5.3 ou `pip install bpy==5.3.1`:
+
+    python cenario.py -- roleta roda podio tintas
+
 ## Cartas raras, únicas e lendárias
 
-O nível de cada carta é automático e sai do que acontece nas partidas (`servidor/fama.js`).
+Só a resposta tem nível; a pergunta é sempre a carta padrão. O nível é automático e sai do que acontece nas partidas (`servidor/fama.js`).
 
 - **Resposta**: sobe quando ganha mais do que a sorte daria. Lendária é a que ganhou pelo menos 3 vezes e quase sempre vence. Se começar a perder, desce.
-- **Pergunta**: sobe quando cartas lendárias são jogadas nela com frequência. Lendária é a que teve carta lendária em pelo menos 3 rodadas e em metade das vezes que saiu.
 - Rodada decidida no sorteio, pelo relógio ou com uma jogada só não conta vitória nem derrota.
 
 A contagem vale para todas as salas do servidor e fica em `servidor/dados/fama.json` (ou na pasta da variável `DADOS`). O arquivo não guarda o texto das cartas, só um hash.

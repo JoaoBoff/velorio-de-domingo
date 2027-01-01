@@ -72,10 +72,29 @@ func tocar(nome: String) -> void:
 	_pedida = nome
 	if not _anima or (_anima.current_animation == nome and nome in ["parado", "falando"]):
 		return
+	# Quem está rindo termina de rir: a fila já leva de volta para o parado.
+	if nome == "parado" and not _anima.get_queue().is_empty():
+		return
 	_anima.play(nome, 0.25)
 	if nome not in ["parado", "falando"]:
 		_anima.queue("parado")
 		_pedida = "parado"
+
+
+## Três pancadas na mesa com a mão livre. `ao_bater` é chamado em cada uma.
+func bater(ao_bater := Callable()) -> void:
+	if not _giro or _giro.embalo > 0.0:
+		return
+	var t := create_tween()
+	t.tween_property(_giro, "embalo", 1.0, 0.18)
+	for i in 3:
+		t.parallel().tween_property(_giro, "braco", 1.0, 0.18).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		t.tween_property(_giro, "braco", -0.30, 0.09).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		if ao_bater.is_valid():
+			t.tween_callback(ao_bater)
+		t.tween_interval(0.07)
+	t.tween_property(_giro, "braco", 0.0, 0.2)
+	t.parallel().tween_property(_giro, "embalo", 0.0, 0.25)
 
 
 func segurar(quantas: int) -> void:
