@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://mtgvin2jesil"
+path="res://.godot/imported/colarinho.obj-21acbb932d0806eb5f8eee7d3741e791.mesh"
+
+[deps]
+
+files=["res://.godot/imported/colarinho.obj-21acbb932d0806eb5f8eee7d3741e791.mesh"]
+
+source_file="res://modelos/colarinho.obj"
+dest_files=["res://.godot/imported/colarinho.obj-21acbb932d0806eb5f8eee7d3741e791.mesh", "res://.godot/imported/colarinho.obj-21acbb932d0806eb5f8eee7d3741e791.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

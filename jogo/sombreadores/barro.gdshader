@@ -6,7 +6,11 @@ uniform vec3 cor : source_color = vec3(1.0);
 uniform float apagado = 0.0;
 uniform float contraluz = 0.0;
 uniform float aceso = 0.0;
-// O boneco: 0 é uma peça lisa, 1 o corpo vestido, 2 a cabeça com rosto. As cores saem da posição.
+// 0 é fosco como feltro, 1 é verniz.
+uniform float brilho = 0.0;
+// Quanto o tecido ou a massa varia de tom de um ponto a outro.
+uniform float trama = 0.0;
+// O boneco: 0 é uma peça lisa, 1 o corpo vestido, 2 a cabeça com rosto, 3 um olho. As cores saem da posição.
 uniform int parte = 0;
 uniform int estilo = 0;
 uniform vec3 roupa : source_color = vec3(0.2);
@@ -15,12 +19,17 @@ uniform vec3 detalhe : source_color = vec3(1.0);
 uniform vec3 gravata : source_color = vec3(0.7, 0.2, 0.1);
 uniform float festa = 0.0;
 uniform bool descalco = false;
-// Olhos: 0 normais, 1 caídos, 2 arregalados, 3 com olheiras, 4 de zumbi, 5 atrás de lentes, 6 de defunto.
+// O que fica pintado no rosto: 3 são olheiras, 5 lentes de máscara, 6 os xis do defunto, 8 rímel borrado.
 uniform int olhos = 0;
 uniform float bochecha = 0.0;
 // 1 é um sorriso de vendedor, 2 é batom.
 uniform float boca = 0.0;
 uniform float fase = 0.0;
+// Só no olho. Palpebra vai de 1, aberta, a -1, fechada.
+uniform float branco = 0.0;
+uniform float palpebra = 1.0;
+uniform float palpebra_baixo = -1.0;
+uniform vec2 mirada = vec2(0.0);
 varying vec3 mundo;
 varying vec3 dentro;
 
@@ -33,7 +42,7 @@ float pinta(float d) {
 vec3 vestir(vec3 p, vec3 pele) {
 	vec3 q = vec3(abs(p.x), p.yz);
 	bool frente = p.z < 0.02;
-	vec3 mao = mix(vec3(0.088, 0.945, -0.35), vec3(0.272, 1.375, -0.105), festa);
+	vec3 mao = mix(vec3(0.082, 0.955, -0.378), vec3(0.270, 1.405, -0.110), festa);
 	vec3 pano = roupa;
 	if (estilo == 1) pano = mix(roupa, detalhe, pinta(0.007 - 0.022 * abs(fract(p.y * 16.0) - 0.5) - 0.002));
 	if (estilo == 3) {
@@ -46,20 +55,6 @@ vec3 vestir(vec3 p, vec3 pele) {
 		if (estilo == 2) {
 			float abre = (p.y - 0.74) * 0.36;
 			pano = mix(pano, detalhe, pinta(q.x - abre));
-			pano = mix(pano, roupa * 0.62, pinta(abs(q.x - abre - 0.006) - 0.005) * step(0.74, p.y));
-			pano = mix(pano, gravata, pinta(q.x - 0.011 - 0.02 * smoothstep(1.0, 0.8, p.y)) * step(0.775, p.y));
-		}
-		if (estilo == 0) pano = mix(pano, roupa * 0.72, pinta(abs(p.y - 1.018) - 0.006));
-		if (estilo == 4) {
-			pano = mix(pano, detalhe, pinta(length(vec2(q.x, mod(p.y, 0.07) - 0.035)) - 0.009) * step(p.y, 0.97));
-		}
-		if (estilo == 7) {
-			// Cordão e crachá.
-			pano = mix(pano, detalhe, pinta(abs(q.x - (p.y - 0.80) * 0.34) - 0.008) * step(0.80, p.y));
-			vec2 c = abs(vec2(p.x, p.y - 0.765)) - vec2(0.042, 0.052);
-			pano = mix(pano, vec3(0.93), pinta(max(c.x, c.y)));
-			pano = mix(pano, vec3(0.25, 0.35, 0.5), pinta(length(vec2(p.x, p.y - 0.78)) - 0.017));
-			pano = mix(pano, vec3(0.3), pinta(max(abs(p.x) - 0.026, abs(p.y - 0.737) - 0.006)));
 		}
 	}
 	vec3 c = pano;
@@ -68,6 +63,7 @@ vec3 vestir(vec3 p, vec3 pele) {
 	if (estilo == 6) {
 		// Regata curta demais: aparecem os braços e um pedaço da barriga.
 		c = mix(c, pele, pinta(0.155 - q.x + 0.25 * max(0.0, 0.80 - p.y)) * step(0.72, p.y));
+		c = mix(c, pele, max(step(p.z, -0.215) * step(0.84, p.y), festa * step(1.0, p.y) * step(0.155, q.x)));
 		gola = 0.985 + 1.6 * q.x * q.x;
 		c = mix(c, pele, pinta(p.y - 0.70));
 		c = mix(c, vec3(0.45, 0.30, 0.24), pinta(length(vec2(p.x, p.y - 0.625)) - 0.011) * step(p.z, 0.0));
@@ -78,7 +74,7 @@ vec3 vestir(vec3 p, vec3 pele) {
 	// Sapato, mãos e pescoço.
 	c = mix(c, vec3(0.055, 0.045, 0.06), pinta(p.y - 0.078));
 	if (estilo == 5 && descalco) c = mix(c, pele, pinta(p.y - 0.22 - 0.03 * sin(atan(p.x, p.z) * 9.0 + p.x * 90.0)));
-	c = mix(c, pele, pinta(length((q - mao) * vec3(1.0, 0.9, 1.0)) - 0.072));
+	c = mix(c, pele, pinta(length((q - mao) * vec3(1.0, 0.95, 1.0)) - 0.080));
 	float pescoco = pinta(gola - p.y) * pinta(length(p.xz) - (estilo == 6 ? 0.155 : 0.105));
 	c = mix(c, pele, pescoco);
 	if (estilo == 4) c = mix(c, mix(roupa, detalhe, pinta(q.x - 0.030) * step(p.z, 0.0)), pinta(abs(p.y - 1.065) - 0.024) * pinta(length(p.xz) - 0.12));
@@ -92,25 +88,16 @@ vec3 rosto(vec3 p, vec3 pele) {
 	float lado = sign(p.x);
 	vec2 o = vec2(abs(p.x) - 0.050, p.y - 0.168);
 	c = mix(c, vec3(0.86, 0.36, 0.30), bochecha * 0.55 * smoothstep(0.042, 0.012, length(vec2(abs(p.x) - 0.078, p.y - 0.118))));
-	// Pisca de vez em quando, cada um no seu tempo.
-	float pisca = smoothstep(0.94, 0.97, sin(TIME * 0.9 + fase) * sin(TIME * 0.37 + fase * 2.0) + 0.02);
-	float abre = mix(1.0, 0.12, pisca);
 	if (olhos == 5) return mix(c, vec3(0.08, 0.17, 0.16), pinta(length(o) - 0.036));
 	if (olhos == 6) {
 		// Dois xis: não há dúvida de que morreu.
 		vec2 x = vec2(abs(o.x + o.y), abs(o.x - o.y));
 		c = mix(c, tinta, pinta(max(min(x.x, x.y) - 0.0055, length(o) - 0.022)));
-	} else if (olhos == 2 || olhos == 4) {
-		float r = olhos == 4 && lado > 0.0 ? 0.034 : 0.026;
-		float globo = pinta(length(o / vec2(1.0, abre)) - r);
-		c = mix(c, tinta, 0.6 * pinta(length(o / vec2(1.0, abre)) - r - 0.004));
-		c = mix(c, olhos == 4 ? vec3(0.95, 0.90, 0.60) : vec3(0.95), globo);
-		vec2 desvio = olhos == 4 ? vec2(lado * 0.008, -0.006 * lado) : vec2(0.0);
-		c = mix(c, tinta, globo * pinta(length(o - desvio) - 0.0095));
-	} else {
-		if (olhos == 3) c = mix(c, vec3(0.50, 0.38, 0.52), 0.7 * smoothstep(0.026, 0.010, length((o + vec2(0.0, 0.020)) * vec2(0.8, 1.4))));
-		c = mix(c, tinta, pinta(length(o / vec2(0.85, 1.25 * abre)) - 0.0125));
-		if (olhos == 1 || olhos == 3) c = mix(c, pele * 0.72, pinta(length(vec2(o.x, o.y - 0.018)) - 0.021) * step(0.004, o.y));
+	}
+	if (olhos == 3 || olhos == 4) c = mix(c, olhos == 4 ? vec3(0.34, 0.25, 0.30) : vec3(0.42, 0.26, 0.42), 0.75 * smoothstep(0.046, 0.020, length((o + vec2(0.0, 0.014)) * vec2(0.9, 1.05))));
+	if (olhos == 8) {
+		float escorre = max(abs(o.x + 0.006 * sin(o.y * 130.0) - 0.004) - 0.0045, max(o.y, -o.y - 0.066));
+		c = mix(c, tinta, 0.75 * pinta(min(escorre, max(abs(o.x - 0.016) - 0.003, max(o.y, -o.y - 0.040)))));
 	}
 	vec2 b = vec2(p.x, p.y - 0.085);
 	if (boca > 1.5) c = mix(c, vec3(0.70, 0.04, 0.08), pinta(length(b * vec2(0.62, 1.25)) - 0.016));
@@ -118,13 +105,28 @@ vec3 rosto(vec3 p, vec3 pele) {
 		float arco = b.y - 6.0 * b.x * b.x + 0.006;
 		float s = max(abs(b.x) - 0.048, max(-arco - 0.014, arco - 0.006));
 		c = mix(c, tinta, pinta(s - 0.003));
-		c = mix(c, vec3(0.98), pinta(s));
+		c = mix(c, vec3(0.98) * (1.0 - 0.45 * pinta(abs(fract(b.x * 62.0) - 0.5) - 0.06)), pinta(s));
 	} else if (olhos == 4) {
 		float s = max(abs(b.x) - 0.045, abs(b.y + 0.006 * sin(b.x * 160.0)) - 0.005);
 		c = mix(c, vec3(0.30, 0.05, 0.05), pinta(s));
 	} else {
 		c = mix(c, tinta, 0.85 * pinta(max(abs(b.x) - 0.026, abs(b.y - 5.0 * b.x * b.x * (olhos == 0 ? 1.0 : -1.0)) - 0.0030)));
 	}
+	return c;
+}
+
+vec3 olho(vec3 p) {
+	p = normalize(p);
+	// Pisca de vez em quando, cada um no seu tempo.
+	float pisca = smoothstep(0.94, 0.97, sin(TIME * 0.9 + fase) * sin(TIME * 0.37 + fase * 2.0) + 0.02);
+	vec3 alvo = normalize(vec3(mirada, -1.0));
+	float perto = length(p - alvo);
+	vec3 c = mix(vec3(0.02, 0.015, 0.025), vec3(0.93, 0.91, 0.86), branco);
+	c = mix(c, vec3(0.02, 0.015, 0.025), pinta(perto - 0.50));
+	// O brilho pintado dá vida ao olho mesmo na sombra.
+	c = mix(c, vec3(1.0), pinta(length(p - normalize(alvo + vec3(-0.30, 0.34, 0.0))) - mix(0.24, 0.15, branco)));
+	float alto = mix(palpebra, -0.9, pisca);
+	c = mix(c, cor * 0.80, max(pinta(alto - p.y - 0.12 * p.x * p.x), pinta(p.y - palpebra_baixo)));
 	return c;
 }
 
@@ -139,14 +141,26 @@ void fragment() {
 	vec3 tom = cor * COLOR.rgb;
 	if (parte == 1) tom = vestir(dentro, cor);
 	else if (parte == 2) tom = rosto(dentro, cor);
+	else if (parte == 3) tom = olho(dentro);
+	if (parte == 1 || parte == 2) tom *= mix(vec3(0.34, 0.17, 0.20), vec3(1.0), COLOR.r);
+	if (trama > 0.0) {
+		vec3 p = dentro;
+		tom *= 1.0 + trama * (0.22 * (ruido(p.xy * 9.0 + p.z * 6.0) - 0.5) + 0.12 * (ruido(vec2(p.x - p.z * 0.8, p.y + p.z * 0.6) * 42.0) - 0.5));
+	}
 	ALBEDO = tom * mix(vec3(0.82, 0.66, 0.54), vec3(1.0), smoothstep(-0.9, 0.5, n.y)) * (1.0 - 0.45 * apagado);
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.1;
-	// Contraluz da plateia, que descola o boneco do fundo escuro.
-	EMISSION = tom * vec3(0.42, 0.20, 0.26) * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0) * contraluz + ALBEDO * aceso;
+	// Contraluz das lâmpadas, atrás e acima de quem está sentado: desenha só o contorno de fora.
+	vec3 fora = normalize(vec3(mundo.x, 1.9, mundo.z));
+	float borda = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.5) * smoothstep(0.05, 0.9, dot(n, fora));
+	EMISSION = (tom * 0.7 + 0.16) * vec3(1.0, 0.66, 0.40) * borda * contraluz + ALBEDO * aceso;
 	facho = luz_do_facho(mundo);
 }
 
 void light() {
 	DIFFUSE_LIGHT += macia(NORMAL, LIGHT) * ATTENUATION * LIGHT_COLOR / PI * facho;
+	if (brilho > 0.0) {
+		float meio = max(dot(NORMAL, normalize(LIGHT + VIEW)), 0.0);
+		SPECULAR_LIGHT += pow(meio, mix(10.0, 120.0, brilho)) * brilho * 1.1 * ATTENUATION * LIGHT_COLOR / PI * facho;
+	}
 }
