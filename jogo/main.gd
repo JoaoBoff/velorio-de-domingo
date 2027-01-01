@@ -8,20 +8,21 @@ const CERVEJA := Color("ffc233")
 const BRASA := Color("c2402a")
 const AZUL := Color("285a86")
 const APAGADO := Color("6d6a72")
-## Nível da carta, que o servidor calcula: [nome, cor, letra da resposta, letra do nome do nível].
+## Nível da carta, que o servidor calcula: [nome, cor do contorno do aviso, letra do aviso].
 const NIVEIS := [
-	["", PAPEL, TINTA, TINTA],
-	["Rara", Color("4f8fd0"), PAPEL, Color("bcdcfa")],
-	["Épica", Color("a55fd6"), PAPEL, Color("e6c6fa")],
-	["Lendária", Color("ffb52e"), Color("2e1503"), Color("ffe2a0")],
+	["", PAPEL, PAPEL],
+	["Rara", Color("2560ad"), Color("bcdcfa")],
+	["Única", Color("7a45b0"), Color("e6c6fa")],
+	["Lendária", Color("e0ac3c"), Color("ffe2a0")],
 ]
-## Cor das costas da carta em cada baralho. Os outros usam a brasa.
-## A cor do anel no verso das cartas.
-const VERSOS := {"firma": Color("3f8fb0"), "boteco": Color("4fa36b"), "apocalipse": Color("c1362c")}
-const OURO := Color("e0ac3c")
-const ESPECIAL := preload("res://sombreadores/carta_especial.gdshader")
+## Cores da carta de pergunta, no guia das cartas.
+const XILO := Color("19141b")
+const OSSO := Color("f3e9d0")
+const AMARELO := Color("efb62c")
 const ARQUIVO := "user://cartas.json"
 const PASTA_IMAGENS := "user://imagens/"
+## Altura máxima da carta de pergunta no PC.
+const PERGUNTA := 287.0
 const MAX_TEXTO := 140
 const MAX_IMAGENS := 60
 const MAX_CARTAS := 200
@@ -46,11 +47,14 @@ var retrato := false
 var _largura := 0.0
 
 var mesa: Mesa
+var veu: ColorRect
 var etiquetas: Control
 var palco: MarginContainer
 var aviso: Label
 ## Cartas que já estavam levantadas, para só animar as que mudaram.
 var _altas := {}
+## A rodada cujas jogadas já viraram na tela.
+var _reveladas := ""
 var rolagem: ScrollContainer
 var roleta: Roleta
 var subida: Subida
@@ -83,8 +87,18 @@ func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 	mesa = Mesa.new()
 	mesa.fonte_letreiro = FONTE_TITULO
-	mesa.fazer_face = func(dados: Variant, pergunta: bool) -> Control: return _face(dados, pergunta, Mesa.FACE, false)
+	mesa.fazer_face = func(dados: Variant, pergunta: bool) -> Control:
+		var c := _face(dados, pergunta, Mesa.FACE)
+		c.so_texto = true
+		return c
 	add_child(mesa)
+	# A toalha é estampada demais para servir de fundo de texto.
+	veu = ColorRect.new()
+	veu.color = Color(Teatro.FUNDO, 0.86)
+	veu.set_anchors_preset(PRESET_FULL_RECT)
+	veu.mouse_filter = MOUSE_FILTER_IGNORE
+	veu.visible = false
+	add_child(veu)
 	etiquetas = Control.new()
 	etiquetas.set_anchors_preset(PRESET_FULL_RECT)
 	etiquetas.mouse_filter = MOUSE_FILTER_IGNORE
@@ -256,20 +270,20 @@ func _girar_roleta() -> void:
 	move_child(aviso, -1)
 
 
-## Só épica e lendária param a mesa; a rara fica na faixa de aviso.
+## Só resposta única e lendária param a mesa. A rara fica na faixa de aviso, e a pergunta também:
+## o pacote tem uma pergunta só, então ela não muda de cara.
 func _mostrar_subida() -> void:
-	var grandes: Array = estado.subiram.filter(func(c: Dictionary) -> bool: return int(c.nivel) >= 2)
+	var grandes: Array = estado.subiram.filter(func(c: Dictionary) -> bool: return int(c.nivel) >= 2 and not c.get("pergunta", false))
 	if grandes.is_empty():
 		return
 	var c: Dictionary = grandes[0]
-	var pergunta: bool = c.get("pergunta", false)
 	var tam := Vector2(230, 322)
 	var nivel: Array = NIVEIS[int(c.nivel)]
 	var antes := c.duplicate()
 	antes.nivel = c.antes
 	if is_instance_valid(subida):
 		subida.queue_free()
-	subida = Subida.new(_face(antes, pergunta, tam), _face(c, pergunta, tam), "%s %s!" % ["Pergunta" if pergunta else "Carta", nivel[0].to_lower()], nivel[1])
+	subida = Subida.new(_face(antes, false, tam), _face(c, false, tam), "Carta %s!" % nivel[0].to_lower(), nivel[1])
 	add_child(subida)
 	move_child(aviso, -1)
 
@@ -547,132 +561,42 @@ func _vao() -> Control:
 	return c
 
 
-## Uma carta escrita, de tamanho fixo. Serve para a mão e para as cartas da mesa 3D.
-func _face(dados: Dictionary, pergunta: bool, tam: Vector2, animada := true) -> PanelContainer:
-	var p := PanelContainer.new()
-	p.custom_minimum_size = tam
-	p.mouse_filter = MOUSE_FILTER_IGNORE
-	var s := StyleBoxFlat.new()
-	var nivel := int(dados.get("nivel", 0))
-	s.bg_color = TINTA if pergunta else PAPEL
-	s.set_content_margin_all(tam.x * 0.085)
-	if nivel > 0:
-		s.bg_color = Color.TRANSPARENT
-		s.set_content_margin_all(tam.x * 0.115)
-		s.content_margin_bottom = tam.x * 0.075
-		p.add_child(_fundo_especial(nivel, tam, s, pergunta, animada))
-	else:
-		p.clip_contents = true
-	p.add_theme_stylebox_override("panel", s)
-	if not pergunta and dados.get("oculta", false):
-		s.bg_color = Color("17141c")
-		var anel: Color = VERSOS.get(estado.config.baralho, OURO)
-		p.draw.connect(func() -> void:
-			p.draw_rect(Rect2(Vector2.ZERO, p.size).grow(-p.size.x * 0.05), Color("e9e2cf"), false, p.size.x * 0.035, true)
-			p.draw_circle(p.size / 2, p.size.x * 0.19, anel, false, p.size.x * 0.06, true))
-		return p
-	var v := _coluna(int(tam.x * 0.04))
-	v.mouse_filter = MOUSE_FILTER_IGNORE
-	p.add_child(v)
-	var t: String = dados.texto.replace("____", "______") if pergunta else dados.texto
-	var id := "" if pergunta else _imagem_de(dados)
-	if id != "":
-		v.add_child(_imagem(id))
-	elif nivel == 0:
-		# A mesma margarida do verso, pequena, assina o canto da carta.
-		var baralho := _assinatura()
-		p.draw.connect(func() -> void:
-			_margarida(p, Vector2(p.size.x * 0.13, p.size.y - p.size.x * 0.12), p.size.x * 0.032, PAPEL if pergunta else BRASA, CERVEJA)
-			p.draw_string(FONTE_TITULO, Vector2(p.size.x * 0.21, p.size.y - p.size.x * 0.092), baralho, HORIZONTAL_ALIGNMENT_LEFT, -1, int(p.size.x * 0.085), Color(PAPEL if pergunta else TINTA, 0.55)))
-	if t != "":
-		var letra := _tamanho_da_letra(t, tam * (1.0 if nivel == 0 else 0.92), id != "")
-		var l := _texto(t, letra, PAPEL if pergunta else NIVEIS[nivel][2])
-		l.add_theme_font_override("font", FONTE_CARTA)
-		l.add_theme_constant_override("line_spacing", -int(letra * 0.16))
-		v.add_child(l)
-	if nivel > 0:
-		_por_nome_do_nivel(v, nivel, tam.x, pergunta)
-	return p
+## Uma carta do pacote, com o texto ou a foto. Serve para a mão e para as cartas da mesa 3D.
+func _face(dados: Dictionary, pergunta: bool, tam: Vector2) -> Carta:
+	if pergunta:
+		return Carta.new("pergunta", tam, _trechos(dados.texto, []))
+	var oculta: bool = dados.get("oculta", false)
+	var c := Carta.new(Carta.nome_de(false, int(dados.get("nivel", 0))), tam, "" if oculta else dados.texto, oculta)
+	var id := _imagem_de(dados)
+	if id != "" and not oculta:
+		c.foto = _imagem(id)
+	return c
 
 
-## O fundo vivo das cartas com nível. Passa da borda da carta, para caber a aura.
-func _fundo_especial(nivel: int, tam: Vector2, margens: StyleBox, pergunta := false, solta := true) -> Control:
-	var folga := tam.x * 0.2 if solta else 0.0
-	var m := ShaderMaterial.new()
-	m.shader = ESPECIAL
-	m.set_shader_parameter("nivel", nivel)
-	m.set_shader_parameter("tamanho", tam)
-	m.set_shader_parameter("unidade", tam.x)
-	m.set_shader_parameter("folga", folga)
-	m.set_shader_parameter("pergunta", pergunta)
-	m.set_shader_parameter("cheia", not solta)
-	var guia := Control.new()
-	guia.mouse_filter = MOUSE_FILTER_IGNORE
-	var r := ColorRect.new()
-	r.name = "Fundo"
-	r.mouse_filter = MOUSE_FILTER_IGNORE
-	r.material = m
-	r.set_anchors_preset(PRESET_FULL_RECT)
-	r.offset_left = -margens.content_margin_left - folga
-	r.offset_top = -margens.content_margin_top - folga
-	r.offset_right = margens.content_margin_right + folga
-	r.offset_bottom = margens.content_margin_bottom + folga
-	guia.name = "Guia"
-	guia.add_child(r)
-	return guia
-
-
-func _por_nome_do_nivel(v: VBoxContainer, nivel: int, largura: float, pergunta: bool) -> void:
-	var resto := _vao()
-	if v.get_child(0) is TextureRect:
-		resto.size_flags_vertical = SIZE_FILL
-	v.add_child(resto)
-	var nome := _texto(NIVEIS[nivel][0], int(largura * 0.1), NIVEIS[nivel][3] if nivel < 3 or pergunta else Color("5a3206"), true)
-	nome.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	nome.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	nome.custom_minimum_size.y = largura * 0.12
-	v.add_child(nome)
-
-
-## A maior letra em que o texto ainda cabe na carta.
-func _tamanho_da_letra(t: String, tam: Vector2, com_imagem: bool) -> int:
-	var largura := tam.x * 0.82
-	var altura := tam.y * (0.30 if com_imagem else 0.72)
-	var maior := ""
-	# A linha também quebra depois do hífen.
-	for w in t.replace("-", "- ").split(" "):
-		if w.length() > maior.length():
-			maior = w
-	var letra := int(tam.x * (0.13 if com_imagem else 0.178))
-	while letra > 9:
-		var caixa := FONTE_CARTA.get_multiline_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, largura, letra)
-		if caixa.y * 0.86 <= altura and FONTE_CARTA.get_string_size(maior, HORIZONTAL_ALIGNMENT_LEFT, -1, letra).x <= largura * 0.97:
-			break
-		letra -= 1
-	return letra
-
-
-## O nome do baralho, que assina as cartas.
-func _assinatura() -> String:
-	for x in estado.get("baralhos", []):
-		if x.id == estado.config.baralho:
-			return x.nome
-	return ""
-
-
-func _margarida(p: Control, c: Vector2, r: float, petala: Color, miolo: Color) -> void:
-	for i in 8:
-		p.draw_circle(c + Vector2.from_angle(TAU * i / 8) * r, r * 0.52, petala, true, -1.0, true)
-	p.draw_circle(c, r * 0.72, miolo, true, -1.0, true)
+## A pergunta em pedaços, com as respostas escolhidas no lugar das lacunas.
+func _trechos(pergunta: String, respostas: Array) -> Array:
+	var lista := []
+	var partes := pergunta.split("____")
+	for i in partes.size():
+		lista.append([partes[i], null])
+		if i < partes.size() - 1:
+			var r := "______"
+			if i < respostas.size():
+				r = str(respostas[i].texto).trim_suffix(".")
+				if r == "":
+					r = "(carta virada)" if respostas[i].get("oculta", false) else "(imagem)"
+			lista.append([r, AMARELO])
+	return lista
 
 
 ## Carta clicável. Várias cartas juntas são uma jogada só.
-func _carta_viva(chave: Variant, cartas: Array, tam: Vector2, acesa: bool, acao: Callable, marca := "") -> Control:
+## Com vez de 0 em diante, ela chega de costas e vira, uma depois da outra.
+func _carta_viva(chave: Variant, cartas: Array, tam: Vector2, acesa: bool, acao: Callable, marca := "", vez := -1) -> Control:
 	const FOLGA := 26.0
 	var passo := tam.x * 0.93
 	var largura := tam.x + passo * (cartas.size() - 1)
 	var vaga := Control.new()
-	vaga.custom_minimum_size = Vector2(largura, tam.y + FOLGA + 8)
+	vaga.custom_minimum_size = Vector2(largura, tam.y + FOLGA + 14)
 	vaga.mouse_filter = MOUSE_FILTER_PASS
 	var b := Button.new()
 	b.flat = true
@@ -686,28 +610,28 @@ func _carta_viva(chave: Variant, cartas: Array, tam: Vector2, acesa: bool, acao:
 	vaga.add_child(b)
 	# Imagem inclinada fica com a borda serrilhada.
 	var inclina := not cartas.any(func(c: Dictionary) -> bool: return _imagem_de(c) != "")
+	var faces: Array[Carta] = []
 	for i in cartas.size():
-		var papel := PanelContainer.new()
-		papel.mouse_filter = MOUSE_FILTER_IGNORE
 		var f := _face(cartas[i], false, tam)
-		var s := Recorte.novo(f.get_theme_stylebox("panel").bg_color, 13, tam.x * 0.0, 0.7, 0.4)
-		if int(cartas[i].get("nivel", 0)) > 0:
-			s.sombra = 0.0
-			var m: ShaderMaterial = f.get_node("Guia/Fundo").material
-			# Cada carta brilha no seu tempo.
-			m.set_shader_parameter("fase", float(hash(str(chave) + str(i)) % 60))
-			m.set_shader_parameter("aceso", 1.0 if acesa else 0.0)
-		elif acesa:
-			s.contorno = CERVEJA
-			s.grossura = 5.0
-		f.get_theme_stylebox("panel").draw_center = false
-		papel.add_theme_stylebox_override("panel", s)
-		papel.add_child(f)
-		papel.position = Vector2(i * passo, 0)
-		papel.size = tam
-		papel.pivot_offset = tam / 2
-		papel.rotation = sin(hash(chave) % 50 + i * 2.0) * 0.012 if inclina else 0.0
-		b.add_child(papel)
+		f.acesa = acesa
+		f.fase = float(hash(str(chave) + str(i)) % 42) / 10.0
+		f.position = Vector2(i * passo, 0)
+		f.pivot_offset = tam / 2
+		f.rotation = sin(hash(chave) % 50 + i * 2.0) * 0.012 if inclina else 0.0
+		f.raios_no_fundo()
+		if vez >= 0 and not cartas[i].get("oculta", false):
+			f.volta = PI
+			f.ready.connect(f.virar.bind(false, 0.25 + vez * 0.14))
+		b.add_child(f)
+		faces.append(f)
+	# O toque não inclina: ele já marca a carta.
+	b.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseMotion and e.device != InputEvent.DEVICE_ID_EMULATION:
+			for f in faces:
+				f.inclinar(((e.position - f.position) / tam).clampf(0.0, 1.0)))
+	b.mouse_exited.connect(func() -> void:
+		for f in faces:
+			f.endireitar())
 	if marca != "":
 		var n := _texto(marca, 21, TINTA, true)
 		n.autowrap_mode = TextServer.AUTOWRAP_OFF
@@ -727,7 +651,7 @@ func _carta_viva(chave: Variant, cartas: Array, tam: Vector2, acesa: bool, acao:
 	if acao.is_valid():
 		b.pressed.connect(acao)
 		if not acesa:
-			b.mouse_entered.connect(mover.bind(baixo - 9.0))
+			b.mouse_entered.connect(mover.bind(baixo - 10.0))
 			b.mouse_exited.connect(mover.bind(baixo))
 	return vaga
 
@@ -739,7 +663,7 @@ func _fileira(cartas: Array, altura: float) -> ScrollContainer:
 	s.size_flags_horizontal = SIZE_EXPAND_FILL
 	s.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
-	# A aura das cartas passa da fileira.
+	# Chifres, sol e franja passam da fileira.
 	s.clip_contents = false
 	var l := _linha(8)
 	l.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -750,19 +674,10 @@ func _fileira(cartas: Array, altura: float) -> ScrollContainer:
 	return s
 
 
-## A pergunta em cima da tela, com a resposta escolhida já escrita na lacuna.
-func _carta_pergunta(t: String, tam := 23, respostas: Array = [], nivel := 0) -> PanelContainer:
+## A pergunta em cima da tela do celular, onde a carta inteira não cabe: as cores e a letra são as dela.
+func _faixa_pergunta(t: String, tam := 23, respostas: Array = []) -> PanelContainer:
 	var p := PanelContainer.new()
-	var s: StyleBox = _caixa(TINTA, 18, 16 if retrato else 22)
-	if nivel > 0:
-		s = StyleBoxEmpty.new()
-		s.set_content_margin_all(20 if retrato else 28)
-		var fundo := _fundo_especial(nivel, Vector2(200, 100), s, true)
-		var m: ShaderMaterial = fundo.get_node("Fundo").material
-		m.set_shader_parameter("unidade", 170.0)
-		p.resized.connect(func() -> void: m.set_shader_parameter("tamanho", p.size))
-		p.add_child(fundo)
-	p.add_theme_stylebox_override("panel", s)
+	p.add_theme_stylebox_override("panel", _caixa(XILO, 18, 16 if retrato else 22))
 	p.size_flags_horizontal = SIZE_EXPAND_FILL
 	p.mouse_filter = MOUSE_FILTER_IGNORE
 	var l := RichTextLabel.new()
@@ -772,24 +687,13 @@ func _carta_pergunta(t: String, tam := 23, respostas: Array = [], nivel := 0) ->
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.mouse_filter = MOUSE_FILTER_IGNORE
 	l.size_flags_vertical = SIZE_SHRINK_CENTER
-	l.add_theme_font_override("normal_font", FONTE_CARTA)
+	l.add_theme_font_override("normal_font", Carta.FONTE)
 	l.add_theme_font_size_override("normal_font_size", tam)
-	l.add_theme_color_override("default_color", PAPEL)
-	l.add_theme_constant_override("line_separation", -int(tam * 0.1))
-	var partes := t.split("____")
-	var texto := ""
-	for i in partes.size():
-		texto += partes[i].replace("[", "[lb]")
-		if i < partes.size() - 1:
-			var r := "______"
-			if i < respostas.size():
-				r = str(respostas[i].texto).trim_suffix(".")
-				if r == "":
-					r = "(carta virada)" if respostas[i].get("oculta", false) else "(imagem)"
-			texto += "[color=#%s]%s[/color]" % [CERVEJA.to_html(false), r.replace("[", "[lb]")]
-	if nivel > 0:
-		texto = "[font=res://fontes/sansita.woff2][font_size=%d][color=#%s]Pergunta %s[/color][/font_size][/font]\n" % [int(tam * 0.68), NIVEIS[nivel][3].to_html(false), NIVEIS[nivel][0].to_lower()] + texto
-	l.text = texto
+	l.add_theme_color_override("default_color", OSSO)
+	l.add_theme_constant_override("line_separation", -int(tam * 0.08))
+	for x in _trechos(t, respostas):
+		var limpo: String = x[0].replace("[", "[lb]")
+		l.text += limpo if x[1] == null else "[color=#%s]%s[/color]" % [x[1].to_html(false), limpo]
 	p.add_child(l)
 	return p
 
@@ -813,7 +717,7 @@ func _faixa_subiu(carta: Dictionary) -> Control:
 		if t.length() > limite:
 			t = t.left(limite - 2).strip_edges() + "..."
 		frase = "Carta virou %s: %s" % [nivel[0].to_lower(), t]
-	p.add_child(_texto(frase, 15 if retrato else 17, nivel[3]))
+	p.add_child(_texto(frase, 15 if retrato else 17, nivel[2]))
 	return p
 
 
@@ -874,11 +778,11 @@ func _desenhar() -> void:
 func _por_cena() -> void:
 	var sala := tela == "sala" and not estado.is_empty()
 	if sala:
-		mesa.vestir_cartas(VERSOS.get(estado.config.baralho, OURO))
 		mesa.mostrar(estado)
 	elif estado.is_empty():
 		mesa.enfeitar()
-	if tela in ["editor", "ajustes"]:
+	veu.visible = tela in ["editor", "ajustes"]
+	if veu.visible:
 		mesa.olhar("editor")
 	elif sala:
 		mesa.olhar("sala" if estado.fase == "lobby" else "jogo")
@@ -1346,8 +1250,13 @@ func _tela_jogo(m: Control) -> void:
 	# As cartas de baixo: a mão enquanto se joga, depois as jogadas da mesa.
 	var cartas := []
 	var legendas := false
+	# Na primeira vez que as jogadas aparecem, elas chegam de costas e viram.
+	var marca_virada := "%s-%d" % [estado.codigo, int(estado.rodada)]
+	var revela: bool = not estado.jogadas.is_empty() and _reveladas != marca_virada
+	if revela:
+		_reveladas = marca_virada
 	var escolhidas := []
-	var tam := Vector2(140, 198) if not retrato else Vector2(128, 180)
+	var tam := Vector2(140, 198) if not retrato else Vector2(145, 203)
 	if fase in ["passando", "jogando"]:
 		for c in estado.mao:
 			var id := int(c.id)
@@ -1369,7 +1278,7 @@ func _tela_jogo(m: Control) -> void:
 			var v := _coluna(0)
 			v.size_flags_horizontal = SIZE_SHRINK_CENTER
 			v.mouse_filter = MOUSE_FILTER_PASS
-			v.add_child(_carta_viva("j%d-%d" % [int(estado.rodada), i], g.cartas, tam, acesa, _marcar.bind(i) if pode else Callable()))
+			v.add_child(_carta_viva("j%d-%d" % [int(estado.rodada), i], g.cartas, tam, acesa, _marcar.bind(i) if pode else Callable(), "", i if revela else -1))
 			var legenda: String = "Tua carta" if minha else g.get("autor", "")
 			if g.has("votos"):
 				legenda += " · %d %s" % [int(g.votos), "voto" if int(g.votos) == 1 else "votos"]
@@ -1387,7 +1296,20 @@ func _tela_jogo(m: Control) -> void:
 	var pilha := _coluna(8)
 	pilha.mouse_filter = MOUSE_FILTER_IGNORE
 	m.add_child(pilha)
-	var pergunta := _carta_pergunta(estado.pergunta, 21 if retrato else 25, escolhidas, int(estado.nivelPergunta))
+	var pergunta: Control
+	if retrato:
+		pergunta = _faixa_pergunta(estado.pergunta, 20, escolhidas)
+	else:
+		# A carta de verdade, com a folga da sombra em volta.
+		# Com avisos embaixo dela, encolhe para as cartas da mesa não saírem da tela.
+		var sobra := get_viewport_rect().size.y - tam.y - (172 if legendas else 146) - 44 * mini(3, estado.subiram.size()) - (62 if estado.regra else 0)
+		var alto := clampf(sobra, 160.0, PERGUNTA)
+		var carta := Carta.new("pergunta", Vector2(alto / 1.4, alto), _trechos(estado.pergunta, escolhidas))
+		pergunta = MarginContainer.new()
+		pergunta.mouse_filter = MOUSE_FILTER_IGNORE
+		pergunta.add_theme_constant_override("margin_bottom", 8)
+		carta.size_flags_horizontal = SIZE_SHRINK_BEGIN
+		pergunta.add_child(carta)
 	var sair := _botao("Sair", _sair, false)
 	var topo := _linha(10)
 	topo.mouse_filter = MOUSE_FILTER_IGNORE
@@ -1630,10 +1552,12 @@ func _editor_previa() -> void:
 		_ed_previa.add_child(_texto(ajuda, 17, PAPEL))
 		return
 	_ed_previa.add_child(_texto("Como vai ficar", 16, PAPEL))
-	if aba == "perguntas":
-		_ed_previa.add_child(_carta_pergunta(_normalizar(texto), 18))
-		return
 	var tam := Vector2(118, 165) if retrato else Vector2(186, 260)
+	if aba == "perguntas":
+		var q := Carta.new("pergunta", tam, _trechos(_normalizar(texto), []))
+		q.size_flags_horizontal = SIZE_SHRINK_BEGIN
+		_ed_previa.add_child(q)
+		return
 	var k := _carta_viva("previa", [{"texto": texto, "imagem": rascunho_imagem}], tam, false, Callable())
 	k.size_flags_horizontal = SIZE_SHRINK_BEGIN
 	_ed_previa.add_child(k)

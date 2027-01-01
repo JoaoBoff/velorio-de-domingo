@@ -1,0 +1,110 @@
+{
+    "imagem":  [
+                   1080,
+                   1512
+               ],
+    "carta":  [
+                  90,
+                  126,
+                  900,
+                  1260
+              ],
+    "fonte":  "Zilla Slab, peso 700 (Google Fonts, licença OFL)",
+    "cartas":  {
+                   "pergunta":  {
+                                    "nome":  "Pergunta",
+                                    "texto":  [
+                                                  220,
+                                                  576,
+                                                  640,
+                                                  540
+                                              ],
+                                    "cor":  "#f3e9d0",
+                                    "tamanho":  92
+                                },
+                   "comum":  {
+                                 "nome":  "Comum",
+                                 "texto":  [
+                                               216,
+                                               286,
+                                               648,
+                                               712
+                                           ],
+                                 "cor":  "#261d1d",
+                                 "tamanho":  96
+                             },
+                   "rara":  {
+                                "nome":  "Rara",
+                                "texto":  [
+                                              266,
+                                              516,
+                                              548,
+                                              656
+                                          ],
+                                "cor":  "#163a78",
+                                "tamanho":  90,
+                                "brilho":  "png/brilho-rara.png",
+                                "efeito":  "reflexo"
+                            },
+                   "unica":  {
+                                 "nome":  "Única",
+                                 "texto":  [
+                                               266,
+                                               422,
+                                               548,
+                                               704
+                                           ],
+                                 "cor":  "#f8eed6",
+                                 "tamanho":  90,
+                                 "brilho":  "png/brilho-unica.png",
+                                 "efeito":  "cintilar",
+                                 "pontos":  [
+                                                [
+                                                    148,
+                                                    184
+                                                ],
+                                                [
+                                                    932,
+                                                    184
+                                                ],
+                                                [
+                                                    148,
+                                                    1328
+                                                ],
+                                                [
+                                                    932,
+                                                    1328
+                                                ],
+                                                [
+                                                    148,
+                                                    756
+                                                ],
+                                                [
+                                                    932,
+                                                    756
+                                                ]
+                                            ]
+                             },
+                   "lendaria":  {
+                                    "nome":  "Lendária",
+                                    "texto":  [
+                                                  266,
+                                                  426,
+                                                  548,
+                                                  690
+                                              ],
+                                    "cor":  "#3a1a12",
+                                    "tamanho":  90,
+                                    "brilho":  "png/brilho-lendaria.png",
+                                    "efeito":  "resplendor",
+                                    "centro":  [
+                                                   540,
+                                                   157
+                                               ]
+                                }
+               },
+    "versos":  {
+                   "pergunta":  "png/verso-pergunta.png",
+                   "resposta":  "png/verso-resposta.png"
+               }
+}

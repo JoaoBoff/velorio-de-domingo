@@ -21,6 +21,8 @@ const DEITADA := Vector3(-PI / 2, 0, 0)
 const VIRADA := Vector3(PI / 2, 0, 0)
 ## Tamanho de cada carta desenhada para virar textura.
 const FACE := Vector2(200, 280)
+## A imagem do pacote passa do corpo da carta 10% para cada lado.
+const PASSA := Carta.IMAGEM / Carta.CORPO.size
 
 ## Cria o Control de uma carta (dados, é_pergunta) para ela aparecer escrita na mesa.
 var fazer_face := Callable()
@@ -53,6 +55,7 @@ var _petalas: CPUParticles3D
 var _letreiro: Node3D
 var _malha_carta: ArrayMesh
 var _verso: ShaderMaterial
+var _verso_pergunta: ShaderMaterial
 var _papel: ShaderMaterial
 var _atlas: SubViewport
 var _tempo := 0.0
@@ -63,6 +66,7 @@ var _minhas_jogadas: Array[Node3D] = []
 var _reveladas: Array = []
 var _pergunta: Node3D
 var _monte: Node3D
+var _monte_perguntas: Node3D
 ## Tudo que fica em cima da mesa. Some no editor, que usa só o feltro de fundo.
 var _objetos: Node3D
 var _rodada := -1
@@ -73,11 +77,13 @@ var _fase := ""
 
 func _ready() -> void:
 	_malha_carta = _fazer_carta()
-	_verso = _material(CARTA)
-	_papel = _material(CARTA, {"tipo": 2})
+	_verso = _material(CARTA, {"arte": Carta.VERSOS.resposta})
+	_verso_pergunta = _material(CARTA, {"arte": Carta.VERSOS.pergunta})
+	_papel = _material(CARTA, {"arte": Carta.ARTES.comum})
 	_atlas = SubViewport.new()
-	_atlas.size = Vector2i(int(FACE.x) * 6, int(FACE.y) * 5)
+	_atlas.size = Vector2i(FACE * PASSA) * Vector2i(6, 5)
 	_atlas.disable_3d = true
+	_atlas.transparent_bg = true
 	_atlas.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(_atlas)
 	_sol = Teatro.montar(self)
@@ -161,14 +167,8 @@ func _montar_circo() -> void:
 
 	_objetos = Node3D.new()
 	add_child(_objetos)
-	_monte = Node3D.new()
-	_monte.scale = Vector3.ONE * 1.6
-	_objetos.add_child(_monte)
-	for i in 9:
-		var c := _nova_carta()
-		_monte.add_child(c)
-		c.position.y = i * 0.006
-		c.rotation = VIRADA + Vector3(0, sin(i * 7.0) * 0.05, 0)
+	_monte = _empilhar(_verso)
+	_monte_perguntas = _empilhar(_verso_pergunta)
 	_vela()
 
 	_petalas = CPUParticles3D.new()
@@ -444,40 +444,40 @@ func _petala() -> ArrayMesh:
 	return s.commit()
 
 
+## Um monte de cartas viradas para baixo.
+func _empilhar(verso: Material) -> Node3D:
+	var monte := Node3D.new()
+	monte.scale = Vector3.ONE * 1.6
+	_objetos.add_child(monte)
+	for i in 15:
+		var c := _nova_carta(null, verso)
+		monte.add_child(c)
+		c.position.y = i * 0.0032
+		c.rotation = VIRADA + Vector3(0, sin(i * 7.0) * 0.05, 0)
+	return monte
+
+
+## Dois retângulos do tamanho da imagem: a silhueta da carta vem da transparência dela.
 func _fazer_carta() -> ArrayMesh:
 	var m := ArrayMesh.new()
-	for lado in 2:
+	var meia := Vector2(CARTA_L, CARTA_A) * PASSA / 2
+	for lado in [1, -1]:
 		var s := SurfaceTool.new()
 		s.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var borda: Array[Vector2] = []
-		for c in 4:
-			var centro := Vector2(CARTA_L / 2 - 0.013, CARTA_A / 2 - 0.013) * Vector2([1, -1, -1, 1][c], [1, 1, -1, -1][c])
-			for i in 5:
-				borda.append(centro + Vector2.from_angle(PI / 2 * (c + i / 4.0)) * 0.013)
-		var z := 0.0012 if lado == 0 else -0.0012
-		for i in borda.size():
-			var tres := [Vector2.ZERO, borda[(i + 1) % borda.size()], borda[i]]
-			if lado == 1:
-				tres = [tres[0], tres[2], tres[1]]
-			for p in tres:
-				var u: float = p.x / CARTA_L + 0.5
-				s.set_uv(Vector2(u if lado == 0 else 1.0 - u, 0.5 - p.y / CARTA_A))
-				s.set_normal(Vector3(0, 0, 1 if lado == 0 else -1))
-				s.add_vertex(Vector3(p.x, p.y, z))
+		for uv in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)]:
+			s.set_uv(uv)
+			s.set_normal(Vector3(0, 0, lado))
+			s.add_vertex(Vector3((uv.x * 2.0 - 1.0) * meia.x * lado, (1.0 - uv.y * 2.0) * meia.y, 0.0012 * lado))
 		s.commit(m)
 	return m
 
 
-func vestir_cartas(cor: Color) -> void:
-	_verso.set_shader_parameter("cor", cor)
-
-
 ## Carta em pé, com a frente para +Z.
-func _nova_carta(frente: Material = null) -> MeshInstance3D:
+func _nova_carta(frente: Material = null, verso: Material = null) -> MeshInstance3D:
 	var c := MeshInstance3D.new()
 	c.mesh = _malha_carta
 	c.set_surface_override_material(0, frente if frente else _papel)
-	c.set_surface_override_material(1, _verso)
+	c.set_surface_override_material(1, verso if verso else _verso)
 	return c
 
 
@@ -568,10 +568,12 @@ func _por_objetos() -> void:
 	var y := TAMPO + 0.003
 	if _retrato:
 		_monte.position = Vector3(0.52, y, -0.42)
-		_objetos.get_node("Vela").position = Vector3(-0.54, y, -0.5)
+		_monte_perguntas.position = Vector3(-0.37, y, -0.42)
+		_objetos.get_node("Vela").position = Vector3(-0.64, y, -0.5)
 	else:
 		_monte.position = Vector3(0.64, y, -0.45)
-		_objetos.get_node("Vela").position = Vector3(-0.68, y, -0.5)
+		_monte_perguntas.position = Vector3(-0.44, y, -0.45)
+		_objetos.get_node("Vela").position = Vector3(-0.76, y, -0.5)
 
 
 func olhar(vista: String) -> void:
@@ -766,25 +768,24 @@ func _limpar_rodada() -> void:
 	_reveladas = []
 	_mostrou = ""
 	if _pergunta:
-		_recolher([_pergunta])
+		_recolher([_pergunta], _monte_perguntas)
 		_pergunta = null
 
 
-func _recolher(cartas: Array) -> void:
+func _recolher(cartas: Array, monte: Node3D = _monte) -> void:
 	for c in cartas:
 		var t := create_tween()
-		t.tween_property(c, "position", _monte.position + Vector3(0, 0.06, 0), 0.35).set_trans(Tween.TRANS_SINE)
+		t.tween_property(c, "position", monte.position + Vector3(0, 0.06, 0), 0.35).set_trans(Tween.TRANS_SINE)
 		t.parallel().tween_property(c, "rotation", VIRADA, 0.35)
 		t.tween_callback(c.queue_free)
 
 
 func _virar_pergunta(dados: Dictionary) -> void:
 	_por_face(0, dados, true)
-	_pergunta = _nova_carta(_frente(0))
-	_pergunta.get_surface_override_material(0).set_shader_parameter("nivel", dados.nivel)
+	_pergunta = _nova_carta(_frente(0, "pergunta"), _verso_pergunta)
 	_pergunta.scale = Vector3.ONE * 2.1
 	_objetos.add_child(_pergunta)
-	_pergunta.position = _monte.position + Vector3(0, 0.07, 0)
+	_pergunta.position = _monte_perguntas.position + Vector3(0, 0.07, 0)
 	_pergunta.rotation = VIRADA
 	_voar(_pergunta, Vector3(0, TAMPO + 0.006, -0.3 if not _retrato else -0.36), DEITADA + Vector3(0, 0.05, 0), 0.35, 0.75)
 
@@ -830,9 +831,11 @@ func _revelar(jogadas: Array) -> void:
 			var passo := (0.52 if not _retrato else 0.42) if jogadas[i].cartas.size() > 1 else (0.37 if not _retrato else 0.32)
 			var centro := Vector3((i % por_linha - (na_linha - 1) / 2.0) * passo, TAMPO + 0.005, 0.22 + l * 0.42)
 			for k in jogadas[i].cartas.size():
+				var nivel := int(jogadas[i].cartas[k].get("nivel", 0))
 				if vaga < 30:
 					_por_face(vaga, jogadas[i].cartas[k], false)
-				var c := _nova_carta(_frente(mini(vaga, 29)))
+				var c := _nova_carta(_frente(vaga, Carta.nome_de(false, nivel)))
+				_por_raios(c, nivel)
 				vaga += 1
 				_objetos.add_child(c)
 				c.position = _monte.position + Vector3(0, 0.06, 0)
@@ -840,12 +843,8 @@ func _revelar(jogadas: Array) -> void:
 				c.scale = Vector3.ONE * (1.9 if not _retrato else 1.7)
 				var n: int = jogadas[i].cartas.size()
 				_voar(c, centro + Vector3((k - (n - 1) / 2.0) * 0.09, k * 0.003, k * 0.018), DEITADA + Vector3(0, sin(i * 5.0 + k * 2.0) * 0.07, 0), 0.4 + i * 0.12, 0.6)
-				var nivel := int(jogadas[i].cartas[k].get("nivel", 0))
-				c.get_surface_override_material(0).set_shader_parameter("nivel", nivel)
 				c.set_meta("vaga", vaga - 1)
 				c.set_meta("nivel", nivel)
-				if nivel == 3:
-					_anunciar(c, 0.95 + i * 0.12)
 				grupo.append(c)
 			_reveladas.append(grupo)
 	var ha_vencedora := jogadas.any(func(g: Dictionary) -> bool: return g.get("venceu", false))
@@ -858,20 +857,29 @@ func _revelar(jogadas: Array) -> void:
 			var nivel := int(jogadas[i].cartas[k].get("nivel", 0))
 			if nivel != c.get_meta("nivel") and c.get_meta("vaga") < 30:
 				c.set_meta("nivel", nivel)
-				m.set_shader_parameter("nivel", nivel)
+				_vestir(m, Carta.nome_de(false, nivel))
+				_por_raios(c, nivel)
 				_por_face(c.get_meta("vaga"), jogadas[i].cartas[k], false)
-			m.set_shader_parameter("brilho", 0.28 if venceu else 0.0)
+			m.set_shader_parameter("venceu", 0.28 if venceu else 0.0)
 			m.set_shader_parameter("apagado", 1.0 if ha_vencedora and not venceu else 0.0)
 
 
-## A lendária acende quando pousa na mesa.
-func _anunciar(c: Node3D, espera: float) -> void:
-	var m: ShaderMaterial = c.get_surface_override_material(0)
-	var acender := func(f: float) -> void: m.set_shader_parameter("clarao", f)
-	var t := c.create_tween()
-	t.tween_interval(espera)
-	t.tween_method(acender, 0.0, 1.0, 0.15)
-	t.tween_method(acender, 1.0, 0.0, 1.4).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+## A lendária pousa com o resplendor em volta.
+func _por_raios(c: Node3D, nivel: int) -> void:
+	var tem := c.get_node_or_null("Raios")
+	if nivel != 3:
+		if tem:
+			tem.queue_free()
+		return
+	if tem:
+		return
+	var q := QuadMesh.new()
+	q.size = Vector2.ONE * CARTA_L * PASSA.x * 1.7
+	var r := _peca(q, _material(preload("res://sombreadores/raios_mesa.gdshader")), Vector3.ZERO, c)
+	r.name = "Raios"
+	r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var centro := Carta._ponto(Carta.dados_de("lendaria").centro) / Carta.IMAGEM - Vector2(0.5, 0.5)
+	r.position = Vector3(centro.x * CARTA_L * PASSA.x, -centro.y * CARTA_A * PASSA.y, -0.0005)
 
 
 func _olhares(e: Dictionary) -> void:
@@ -928,8 +936,20 @@ func _premiar(id: Variant) -> void:
 
 # --- Cartas escritas --------------------------------------------------------
 
-func _frente(vaga: int) -> ShaderMaterial:
-	return _material(CARTA, {"tipo": 1, "face": _atlas.get_texture(), "recorte": Vector4(vaga % 6 / 6.0, vaga / 6 / 5.0, 1 / 6.0, 1 / 5.0)})
+func _frente(vaga: int, nome: String) -> ShaderMaterial:
+	var m := _material(CARTA, {"escrito": _atlas.get_texture()})
+	if vaga < 30:
+		m.set_shader_parameter("recorte", Vector4(vaga % 6 / 6.0, vaga / 6 / 5.0, 1 / 6.0, 1 / 5.0))
+	_vestir(m, nome)
+	return m
+
+
+func _vestir(m: ShaderMaterial, nome: String) -> void:
+	m.set_shader_parameter("arte", Carta.ARTES[nome])
+	m.set_shader_parameter("reflete", Carta.MASCARAS.has(nome))
+	if Carta.MASCARAS.has(nome):
+		m.set_shader_parameter("mascara", Carta.MASCARAS[nome])
+		m.set_shader_parameter("cor_brilho", Carta.DOURADO if nome == "lendaria" else Color.WHITE)
 
 
 func _por_face(vaga: int, dados: Variant, pergunta: bool) -> void:
@@ -940,8 +960,7 @@ func _por_face(vaga: int, dados: Variant, pergunta: bool) -> void:
 		velha.queue_free()
 	var c: Control = fazer_face.call(dados, pergunta)
 	c.name = nome
-	c.position = Vector2(vaga % 6, vaga / 6) * FACE
-	c.size = FACE
+	c.position = Vector2(vaga % 6, vaga / 6) * FACE * PASSA + FACE * (PASSA - Vector2.ONE) / 2
 	_atlas.add_child(c)
 	atualizar_faces()
 
