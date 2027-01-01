@@ -67,6 +67,10 @@ var _pendente := false
 # Tempo da jogada, no relógio deste aparelho.
 var _prazo := 0
 var _tempo_acabou := true
+# Modo leve: 0 é a cena completa, 2 é a mais simples. Sobe sozinho em aparelho lento.
+var _leveza := 0
+var _quadros := 0
+var _medindo_desde := 0
 
 
 func _ready() -> void:
@@ -113,13 +117,43 @@ func _ready() -> void:
 	_desenhar()
 
 
-func _process(_d: float) -> void:
+func _process(d: float) -> void:
+	_medir(d)
 	if aviso.visible and Time.get_ticks_msec() > _aviso_ate:
 		aviso.visible = false
 	if not _tempo_acabou and Time.get_ticks_msec() >= _prazo:
 		_tempo_acabou = true
 		_ao_acabar_tempo()
 	_mover_etiquetas()
+
+
+## Se em 4 segundos a média fica abaixo de 24 quadros, a cena perde detalhe.
+func _medir(d: float) -> void:
+	if _leveza == 2:
+		return
+	var agora := Time.get_ticks_msec()
+	# No começo os sombreadores ainda estão compilando, e uma aba escondida quase não desenha.
+	if agora < 5000 or d > 0.5:
+		_medindo_desde = 0
+		return
+	if _medindo_desde == 0:
+		_medindo_desde = agora
+		_quadros = 0
+		return
+	_quadros += 1
+	if agora - _medindo_desde < 4000:
+		return
+	if _quadros * 1000.0 / (agora - _medindo_desde) < 24.0:
+		_aliviar(_leveza + 1)
+	_medindo_desde = 0
+
+
+func _aliviar(nivel: int) -> void:
+	_leveza = nivel
+	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+	mesa.aliviar(nivel)
+	_largura = 0.0
+	_ajustar()
 
 
 func _ajustar() -> void:
@@ -131,7 +165,7 @@ func _ajustar() -> void:
 	var novo := t.x < t.y
 	get_window().content_scale_size = Vector2i(430, 760) if novo else Vector2i(1100, 680)
 	# Em telas muito densas o 3D não precisa de todos os pixels; o texto continua nítido.
-	get_viewport().scaling_3d_scale = clampf(sqrt(1600000.0 / maxf(1.0, t.x * t.y)), 0.5, 1.0)
+	get_viewport().scaling_3d_scale = clampf(sqrt(1600000.0 / maxf(1.0, t.x * t.y)), 0.5, 1.0) * [1.0, 0.8, 0.6][_leveza]
 	if novo != retrato:
 		retrato = novo
 		mesa.ajustar(retrato)
@@ -184,9 +218,10 @@ func _ao_receber(m: Dictionary) -> void:
 				if m.fase == "lobby" or antes.get("fase") == m.fase:
 					return
 				_avisar("O jogo começou!")
-			tela = "sala"
+			if tela != "ajustes" or m.fase != "lobby":
+				tela = "sala"
 			# Quem acabou de entrar ou reconectar não vê o giro.
-			if antes.has("rodada") and antes.rodada != m.rodada and m.fase in ["passando", "jogando"]:
+			if antes.has("rodada") and antes.rodada != m.rodada and m.fase in ["passando", "jogando"] and m.regra != null:
 				_girar_roleta()
 			if antes.get("rodada") == m.rodada and antes.get("fase") != m.fase and m.fase in ["resultado", "fim"]:
 				_mostrar_subida()
@@ -785,6 +820,7 @@ func _desenhar() -> void:
 	_por_cena()
 	match tela:
 		"editor": _tela_editor(m)
+		"ajustes": _tela_ajustes(m)
 		"sala":
 			if estado.is_empty():
 				m.add_child(_texto("Entrando na sala...", 22))
@@ -808,7 +844,7 @@ func _por_cena() -> void:
 		mesa.mostrar(estado)
 	elif estado.is_empty():
 		mesa.enfeitar()
-	if tela == "editor":
+	if tela in ["editor", "ajustes"]:
 		mesa.olhar("editor")
 	elif sala:
 		mesa.olhar("sala" if estado.fase == "lobby" else "jogo")
@@ -969,22 +1005,44 @@ func _tela_lobby(m: Control) -> void:
 	a.add_child(topo)
 	var codigo := _coluna(-8)
 	codigo.add_child(_texto("Código da sala", 16, APAGADO))
-	codigo.add_child(_texto(estado.codigo, 48 if retrato else 72, TINTA, true))
+	var letras := _texto(estado.codigo, 48 if retrato else 62, TINTA, true)
+	letras.autowrap_mode = TextServer.AUTOWRAP_OFF
+	codigo.add_child(letras)
 	topo.add_child(codigo)
 	var convite := _botao("Copiar convite", _copiar_convite)
 	convite.size_flags_vertical = SIZE_SHRINK_CENTER
 	topo.add_child(convite)
 	a.add_child(_texto("Na mesa (%d): %s" % [estado.jogadores.size(), ", ".join(estado.jogadores.map(func(j: Dictionary) -> String:
-		return j.nome + (" (caiu)" if not j.online else (" (criou a sala)" if j.id == estado.dono else ""))))], 16))
-
+		return j.nome + (" (caiu)" if not j.online else (" (criou a sala)" if j.id == estado.dono else (" (robô)" if j.robo else "")))))], 16))
 	var b: VBoxContainer = fb[1]
-	b.add_child(_botao("Minhas cartas (%d)" % _total_minhas(), _abrir_editor, false))
+	if dono:
+		var robos := _linha(8)
+		robos.add_child(_botao("Pôr robô", func() -> void: rede.enviar({"t": "robo"}), false, estado.jogadores.size() < 10))
+		if estado.jogadores.any(func(j: Dictionary) -> bool: return j.robo):
+			robos.add_child(_botao("Tirar", func() -> void: rede.enviar({"t": "robo", "tirar": true}), false))
+		for x in robos.get_children():
+			x.size_flags_horizontal = SIZE_EXPAND_FILL
+		(b if retrato else a).add_child(robos)
+	var ajustes := _botao("Ajustes", func() -> void:
+		tela = "ajustes"
+		_redesenhar(), false)
+	var cartas := _botao("Minhas cartas (%d)" % _total_minhas(), _abrir_editor, false)
+	var par := _linha(8)
+	for x in [cartas, ajustes]:
+		x.size_flags_horizontal = SIZE_EXPAND_FILL
+		if not retrato:
+			x.add_theme_font_size_override("font_size", 16)
+			for e in ["normal", "hover", "pressed"]:
+				x.get_theme_stylebox(e).content_margin_left = 8
+				x.get_theme_stylebox(e).content_margin_right = 8
+		par.add_child(x)
+	b.add_child(par)
 	b.add_child(_texto("Cartas de vocês, que entram em qualquer baralho. Perguntas: %d. Respostas: %d." % [estado.nossas.perguntas, estado.nossas.respostas], 15, APAGADO))
-	b.add_child(_opcoes("Pontos para vencer", [[3, "3"], [5, "5"], [7, "7"], [10, "10"]], int(estado.config.meta), "meta", dono))
 	b.add_child(_opcoes("Baralho", estado.baralhos.map(func(x: Dictionary) -> Array: return [x.id, x.nome]), estado.config.baralho, "baralho", dono, 3 if retrato else 2))
 	for x: Dictionary in estado.baralhos:
 		if x.id == estado.config.baralho:
 			b.add_child(_texto(x.texto, 16))
+	b.add_child(_texto("Até %d pontos. %d segundos por jogada. %s." % [int(estado.config.meta), int(estado.config.tempo), _resumo_da_roleta()], 15, APAGADO))
 	var falta: int = int(estado.minimo) - estado.jogadores.filter(func(j: Dictionary) -> bool: return j.online).size()
 	var l := _linha()
 	l.add_child(_botao("Sair", _sair, false))
@@ -998,6 +1056,81 @@ func _tela_lobby(m: Control) -> void:
 	l.add_child(comecar)
 	b.add_child(l)
 	_por_etiquetas()
+
+
+func _resumo_da_roleta() -> String:
+	var n: int = estado.config.roleta.size()
+	if n == 0:
+		return "Sem roleta"
+	return "Roleta com %s" % ("todas as regras" if n == estado.regras.size() else ("1 regra" if n == 1 else "%d regras" % n))
+
+
+## Pontos, tempo da jogada e as regras que a roleta pode sortear. Só quem criou a sala muda; os outros leem.
+func _tela_ajustes(m: Control) -> void:
+	var dono: bool = estado.eu == estado.dono
+	var ligadas: Array = estado.config.roleta
+	var cols := _duas_colunas(m)
+	var a: VBoxContainer = cols[0]
+	var b: VBoxContainer = cols[1]
+	a.add_child(_texto("Ajustes da partida", 32 if retrato else 48, PAPEL, true))
+	var f := _folha(10)
+	a.add_child(f[0])
+	f[1].add_child(_opcoes("Pontos para vencer", [[3, "3"], [5, "5"], [7, "7"], [10, "10"]], int(estado.config.meta), "meta", dono))
+	f[1].add_child(_opcoes("Segundos por jogada", estado.tempos.map(func(t: float) -> Array: return [int(t), str(int(t))]), int(estado.config.tempo), "tempo", dono))
+	f[1].add_child(_texto("Com mais de 4 respostas na mesa, quem julga ganha 3 segundos por resposta a mais.", 15, APAGADO))
+	if dono:
+		var l := _linha(8)
+		l.add_child(_botao("Todas as regras", func() -> void: _mudar_roleta(estado.regras.map(func(r: Dictionary) -> String: return r.id)), false, ligadas.size() < estado.regras.size()))
+		l.add_child(_botao("Sem roleta", func() -> void: _mudar_roleta([]), false, not ligadas.is_empty()))
+		for x in l.get_children():
+			x.size_flags_horizontal = SIZE_EXPAND_FILL
+			x.add_theme_font_size_override("font_size", 17)
+		f[1].add_child(l)
+	else:
+		f[1].add_child(_texto("Só quem criou a sala muda isso.", 15, APAGADO))
+	var lista := _coluna(8)
+	for regra in estado.regras:
+		lista.add_child(_linha_regra(regra, ligadas.has(regra.id), dono))
+	rolagem = _rolar(lista)
+	b.add_child(rolagem)
+	b.add_child(_botao("Pronto", func() -> void:
+		tela = "sala"
+		_redesenhar()))
+
+
+func _mudar_roleta(ids: Array) -> void:
+	rede.enviar({"t": "config", "roleta": ids})
+
+
+func _linha_regra(regra: Dictionary, ligada: bool, dono: bool) -> Control:
+	var p := PanelContainer.new()
+	p.mouse_filter = MOUSE_FILTER_PASS
+	p.add_theme_stylebox_override("panel", _caixa(PAPEL if ligada else Color("b9c2bf"), 12, 10))
+	var l := _linha(10)
+	p.add_child(l)
+	var t := _coluna(0)
+	t.mouse_filter = MOUSE_FILTER_IGNORE
+	t.add_child(_texto(regra.nome, 18, TINTA, true))
+	t.add_child(_texto(regra.texto, 15, APAGADO if ligada else TINTA))
+	l.add_child(t)
+	if dono:
+		var b := _botao("Tirar" if ligada else "Pôr", func() -> void:
+			var ids: Array = estado.config.roleta.duplicate()
+			if ligada:
+				ids.erase(regra.id)
+			else:
+				ids.append(regra.id)
+			_mudar_roleta(ids), not ligada)
+		b.custom_minimum_size = Vector2(84, 46)
+		b.add_theme_font_size_override("font_size", 16)
+		b.size_flags_vertical = SIZE_SHRINK_CENTER
+		l.add_child(b)
+	elif not ligada:
+		var fora := _texto("fora", 15, TINTA)
+		fora.autowrap_mode = TextServer.AUTOWRAP_OFF
+		fora.size_flags_vertical = SIZE_SHRINK_CENTER
+		l.add_child(fora)
+	return p
 
 
 func _opcoes(titulo: String, itens: Array, atual: Variant, chave: String, ativo: bool, colunas := 0) -> Control:
@@ -1224,7 +1357,7 @@ func _tela_jogo(m: Control) -> void:
 			minha.size_flags_vertical = SIZE_SHRINK_CENTER
 			l.add_child(minha)
 	if fase in ["passando", "jogando", "votando", "julgando"]:
-		var relogio := Relogio.new(_prazo)
+		var relogio := Relogio.new(_prazo, estado.duracao)
 		relogio.size_flags_vertical = SIZE_SHRINK_CENTER
 		l.add_child(relogio)
 	var recado := _texto(titulo, 19 if retrato else 26, PAPEL, true)

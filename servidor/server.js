@@ -46,7 +46,7 @@ function carregarArquivos(pasta) {
   return mapa;
 }
 
-export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, folga = 1_000, pasta = path.join(AQUI, 'public'), arquivoFama = null } = {}) {
+export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, pausaRobo, folga = 1_000, pasta = path.join(AQUI, 'public'), arquivoFama = null } = {}) {
   const fama = new Fama(arquivoFama);
   const arquivos = carregarArquivos(pasta);
   const salas = new Map();
@@ -119,8 +119,26 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
       // A folga deixa chegar a jogada que o cliente manda quando o relógio dele zera.
       sala.relogio = setTimeout(() => { sala.esgotar(); difundir(sala); }, Math.max(0, sala.prazo + folga - Date.now())).unref();
     }
+    chamarRobo(sala);
     clearTimeout(sala.faxina);
-    if (!sala.conexoes.size) sala.faxina = setTimeout(() => { clearTimeout(sala.relogio); salas.delete(sala.codigo); }, vidaSalaVazia).unref();
+    if (!sala.conexoes.size) sala.faxina = setTimeout(() => { clearTimeout(sala.relogio); clearTimeout(sala.robo); salas.delete(sala.codigo); }, vidaSalaVazia).unref();
+  }
+
+  // Um robô age por vez. Quem mexe na sala no meio da espera não faz o robô recomeçar a contar.
+  function chamarRobo(sala) {
+    const vez = `${sala.rodada} ${sala.fase}`;
+    if (sala.robo && sala.vezDoRobo === vez) return;
+    clearTimeout(sala.robo);
+    sala.robo = null;
+    if (!sala.conexoes.size || !sala.roboDaVez()) return;
+    sala.vezDoRobo = vez;
+    sala.robo = setTimeout(() => {
+      sala.robo = null;
+      const j = sala.conexoes.size && sala.roboDaVez();
+      if (!j) return;
+      sala.escolherPor(j);
+      difundir(sala);
+    }, pausaRobo ?? sala.pausaDoRobo()).unref();
   }
 
   function novaSala() {
@@ -187,6 +205,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
         break;
       }
       case 'config': sala.configurar(id, m); break;
+      case 'robo': if (m.tirar) sala.tirarRobo(id); else sala.porRobo(id); break;
       case 'iniciar': sala.iniciar(id); break;
       case 'jogar': sala.jogar(id, m.ids); break;
       case 'passar': sala.passar(id, m.id); break;
@@ -229,7 +248,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
   servidor.on('close', () => {
     clearInterval(fichas); clearInterval(batida);
     fama.gravar();
-    for (const s of salas.values()) { clearTimeout(s.relogio); clearTimeout(s.faxina); }
+    for (const s of salas.values()) { clearTimeout(s.relogio); clearTimeout(s.robo); clearTimeout(s.faxina); }
   });
   servidor.encerrar = () => { for (const ws of wss.clients) ws.terminate(); wss.close(); servidor.close(); fama.gravar(); };
   return servidor;

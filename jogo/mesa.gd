@@ -42,6 +42,8 @@ var _aro: MeshInstance3D
 var _palco: ShaderMaterial
 var _gente: ShaderMaterial
 var _festa := 0.0
+var _sol: DirectionalLight3D
+var _plateia: Array[MultiMesh] = []
 var _petalas: CPUParticles3D
 var _letreiro: Node3D
 var _malha_carta: ArrayMesh
@@ -117,6 +119,7 @@ func _montar_luz() -> void:
 	w.environment = a
 	add_child(w)
 	var s := DirectionalLight3D.new()
+	_sol = s
 	add_child(s)
 	s.look_at_from_position(Vector3(-0.42, 1.0, 0.34), Vector3.ZERO)
 	s.light_color = Color("ffe3b8")
@@ -127,6 +130,14 @@ func _montar_luz() -> void:
 	s.shadow_normal_bias = 1.2
 	s.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	s.directional_shadow_max_distance = 9.0
+
+
+## Menos detalhe para aparelho lento: primeiro cai a sombra, depois metade da plateia.
+func aliviar(nivel: int) -> void:
+	_sol.shadow_enabled = false
+	if nivel >= 2:
+		for mm in _plateia:
+			mm.visible_instance_count = mm.instance_count / 2
 
 
 func _montar_circo() -> void:
@@ -244,6 +255,7 @@ func _arquibancada() -> void:
 		for i in lugares[v].size():
 			mm.set_instance_transform(i, lugares[v][i])
 			mm.set_instance_custom_data(i, Color(sorte.randf(), sorte.randf(), sorte.randf(), 0))
+		_plateia.append(mm)
 		_multidao(mm, _gente)
 
 

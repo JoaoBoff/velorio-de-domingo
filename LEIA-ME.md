@@ -39,7 +39,7 @@ Em "Minhas cartas", o botão **Importar** abre um arquivo `.json` neste formato:
 
 ## Roleta
 
-Toda rodada começa com a roleta, que sorteia uma regra para a mesa (nunca a mesma duas vezes seguidas). As regras estão na lista `REGRAS`, em `servidor/jogo.js`. Para tirar uma do jogo, basta apagar a linha dela.
+Toda rodada começa com a roleta, que sorteia uma regra para a mesa (nunca a mesma duas vezes seguidas). As regras estão na lista `REGRAS`, em `servidor/jogo.js`. Para tirar uma do jogo, basta apagar a linha dela. Quem cria a sala escolhe em **Ajustes** quais delas entram na partida, ou joga sem roleta.
 
 ## Cartas raras, épicas e lendárias
 
@@ -53,7 +53,15 @@ A contagem vale para todas as salas do servidor e fica em `servidor/dados/fama.j
 
 ## Tempo
 
-Cada jogada (jogar, passar carta, votar ou julgar) tem 20 segundos. Quando o tempo acaba, vale a carta que a pessoa já tinha marcado; se não marcou, o jogo sorteia por ela. Os tempos são `TEMPO_JOGADA` e `TEMPO_ROLETA`, em `servidor/jogo.js`.
+Cada jogada (jogar, passar carta, votar ou julgar) tem 20 segundos, ou o tempo que quem criou a sala escolher em **Ajustes** (15, 20, 30 ou 45). Para julgar ou votar com mais de 4 respostas na mesa, são 3 segundos a mais por resposta. Quando o tempo acaba, vale a carta que a pessoa já tinha marcado; se não marcou, o jogo sorteia por ela. Os tempos são `TEMPOS`, `TEMPO_LEITURA` e `TEMPO_ROLETA`, em `servidor/jogo.js`.
+
+## Robôs
+
+Quem cria a sala pode pôr robôs antes de começar, para completar as 3 pessoas do mínimo. Eles escolhem no sorteio, e a rodada que um robô julga ou em que vota não conta para o nível das cartas. Se a sala estiver cheia, uma pessoa que entra toma o lugar de um robô.
+
+## Modo leve
+
+Se o aparelho passa 4 segundos com menos de 24 quadros por segundo, o jogo tira as sombras e baixa a resolução do 3D (`_medir`, em `jogo/main.gd`). Se ainda estiver lento, corta metade da plateia. Textos e cartas continuam nítidos.
 
 ## Rodar no PC
 
@@ -61,9 +69,7 @@ Cada jogada (jogar, passar carta, votar ou julgar) tem 20 segundos. Quando o tem
     npm ci
     npm start
 
-Abre http://localhost:3000. Para testar sozinho, cria uma sala e completa com robôs:
-
-    node ferramentas/robos.js CODIGO 3
+Abre http://localhost:3000. Para testar sozinho, cria uma sala e usa **Pôr robô**.
 
 Testes: `npm test`.
 
