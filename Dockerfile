@@ -3,7 +3,8 @@ ENV NODE_ENV=production PORT=3000
 WORKDIR /app
 COPY servidor/package.json servidor/package-lock.json ./
 RUN npm ci --omit=dev
-COPY servidor/server.js servidor/jogo.js servidor/fama.js servidor/baralho.json ./
+COPY servidor/server.js servidor/jogo.js servidor/fama.js servidor/baralhos.js ./
+COPY servidor/baralhos ./baralhos
 COPY servidor/public ./public
 RUN mkdir dados && chown node:node dados
 VOLUME /app/dados

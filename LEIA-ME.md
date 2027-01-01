@@ -4,12 +4,25 @@ Jogo de cartas de humor pesado para 3 a 10 pessoas, no navegador (PC e celular).
 
 - `jogo/`: cliente em Godot 4.8
 - `servidor/`: salas e regras em Node, e também entrega o jogo pronto (`servidor/public`)
-- `servidor/baralho.json`: cartas que vêm com o jogo
+- `servidor/baralhos/`: baralhos que vêm com o jogo
 - `arte/gerar.py`: esculpe o boneco e as pessoas da plateia
 
 No cliente, `mesa.gd` é a cena 3D (circo, plateia, bonecos, cartas na mesa), `main.gd` são as telas por cima dela e `recorte.gd` é o papel recortado dos botões e painéis. Para trocar o boneco, muda `jogo/modelos/corpo.obj` e `cabeca.obj`: ele olha para -Z, com os pés em y = 0.
 
 As cartas com nível são desenhadas por `sombreadores/carta_especial.gdshader` (borda, fundo e brilho), e `subida.gd` é a animação de quando uma carta vira épica ou lendária.
+
+## Baralhos
+
+Quem cria a sala escolhe o baralho da partida, e dá para trocar entre uma partida e outra:
+
+- **Velório**: morte, motel e parente.
+- **Firma**: crachá, reunião inútil e ódio do chefe.
+- **Boteco**: cachaça, paixão ruim e ressaca moral.
+- **Fim do mundo**: absurdo, com alienígena, seita e barata.
+- **Tudo junto**: todos os de cima misturados.
+- **Só as nossas**: só as cartas que as pessoas da sala escreveram.
+
+As cartas de quem está na sala entram em qualquer um deles. Para criar outro baralho, põe um arquivo em `servidor/baralhos/` com `nome`, `texto`, `perguntas` e `respostas`, e o nome dele na lista de `servidor/baralhos.js`. Precisa de pelo menos 40 perguntas e 100 respostas.
 
 ## Importar um baralho
 
