@@ -513,3 +513,92 @@ test('fama: fica no arquivo, sem o texto das cartas, e aguenta arquivo estragado
   assert.equal(new Fama(arquivo).registros.size, 0);
   assert.ok(fs.existsSync(arquivo + '.estragado'));
 });
+
+test('tempo: a sala escolhe, e julgar com a mesa cheia dá mais tempo', () => {
+  const s = montar(10);
+  s.configurar(1, { tempo: 30 });
+  s.configurar(1, { tempo: 7 });
+  assert.equal(s.config.tempo, 30);
+  s.iniciar(1);
+  assert.equal(s.duracao, 30_000);
+  jogarTodos(s);
+  assert.equal(s.ordem.length, 9);
+  assert.equal(s.estadoPara(1).duracao, 45_000);
+  const p = montar(4);
+  p.iniciar(1);
+  jogarTodos(p);
+  assert.equal(p.duracao, 20_000, 'com poucas respostas, o tempo é o mesmo');
+});
+
+test('roleta: só saem as regras escolhidas; com uma ela repete, sem nenhuma a rodada é normal', () => {
+  for (const roleta of [['dobro', 'virada'], ['propina'], []]) {
+    const s = montar(3);
+    delete s.sortearRegra;
+    assert.throws(() => s.configurar(2, { roleta }));
+    s.configurar(1, { meta: 10, roleta: [...roleta, 'inventada'] });
+    assert.deepEqual(s.config.roleta.toSorted(), roleta.toSorted());
+    s.iniciar(1);
+    while (s.fase !== 'fim') {
+      assert.ok(roleta.length ? roleta.includes(s.regra) : s.regra === null);
+      if (!roleta.length) assert.ok(s.prazo <= Date.now() + 20_000, 'sem roleta não há tempo de giro');
+      jogarTodos(s);
+      s.escolher(s.juiz, 0);
+      if (s.fase === 'resultado') s.proxima();
+    }
+  }
+});
+
+test('robôs: completam a mesa, dão lugar a gente, nunca viram donos e não dão fama', () => {
+  const s = montar(1);
+  assert.throws(() => s.iniciar(1), /pelo menos 3/);
+  for (let i = 0; i < 9; i++) s.porRobo(1);
+  assert.throws(() => s.porRobo(1), /cheia/);
+  assert.equal(new Set(s.jogadores.map((j) => j.nome)).size, 10);
+  s.entrar('Ana');
+  assert.equal(s.jogadores.length, 10);
+  assert.equal(s.jogadores.filter((j) => j.robo).length, 8);
+  assert.throws(() => s.porRobo(s.jogadores.at(-1).id), /criou/);
+  for (let i = 0; i < 6; i++) s.tirarRobo(1);
+  s.sair(1);
+  assert.equal(s.achar(s.dono).nome, 'Ana');
+  s.iniciar(s.dono);
+  let julgou = false;
+  while (s.fase !== 'fim' && !julgou) {
+    for (let r; (r = s.roboDaVez());) { julgou ||= s.fase === 'julgando'; s.escolherPor(r); }
+    const ana = s.achar(s.dono);
+    if (s.falta(ana)) s.escolherPor(ana);
+    if (julgou) assert.equal(s.automatica, true);
+    if (s.fase === 'resultado') s.proxima();
+  }
+  assert.ok(julgou);
+  s.sair(s.dono);
+  assert.equal(s.dono, null);
+  assert.equal(s.entrar('Beto').id, s.dono);
+});
+
+test('pela rede: uma pessoa e dois robôs jogam até o fim', { timeout: 20_000 }, async () => {
+  const srv = criarServidor({ pausaResultado: 5, tempoRoleta: 0, pausaRobo: 1, pasta: 'nao-existe' });
+  await new Promise((r) => srv.listen(0, r));
+  const ws = new WebSocket(`ws://127.0.0.1:${srv.address().port}/ws`);
+  const mandar = (m) => ws.send(JSON.stringify(m));
+  ws.on('open', () => mandar({ t: 'criar', nome: 'Ana' }));
+  await new Promise((fim, erro) => {
+    let feito = '';
+    ws.on('message', (d) => {
+      const e = JSON.parse(d);
+      if (e.t === 'erro') return erro(new Error(e.msg));
+      if (e.t !== 'estado') return;
+      if (e.fase === 'fim') return fim();
+      const vez = `${e.rodada} ${e.fase} ${e.jogadores.length}`;
+      if (vez === feito) return;
+      feito = vez;
+      if (e.fase === 'lobby') { if (e.jogadores.length < 3) mandar({ t: 'robo' }); else { mandar({ t: 'config', meta: 3 }); mandar({ t: 'iniciar' }); } }
+      if (e.fase === 'jogando' && e.eu !== e.juiz) mandar({ t: 'jogar', ids: e.mao.slice(0, e.lacunas).map((c) => c.id) });
+      if (e.fase === 'passando') mandar({ t: 'passar', id: e.mao[0].id });
+      if (e.fase === 'votando') mandar({ t: 'votar', indice: e.minha === 0 ? 1 : 0 });
+      if (e.fase === 'julgando' && e.eu === e.juiz) mandar({ t: 'escolher', indice: 0 });
+    });
+  });
+  ws.close();
+  srv.encerrar();
+});

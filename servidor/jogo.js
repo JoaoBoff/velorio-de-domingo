@@ -10,7 +10,8 @@ export const MAX_TEXTO = 140;
 export const MAX_IMAGENS = 60; // por pessoa
 export const MAX_IMAGENS_SALA = MAX_IMAGENS * MAX_JOGADORES;
 const ESPERA_IMAGENS = 15_000;
-export const TEMPO_JOGADA = 20_000; // para jogar, passar, votar ou julgar
+export const TEMPOS = [15, 20, 30, 45]; // segundos para jogar, passar, votar ou julgar; quem cria a sala escolhe
+export const TEMPO_LEITURA = 3_000; // a mais para julgar ou votar, por resposta além da quarta
 export const TEMPO_ROLETA = 7_000; // a rodada abre com a roleta na frente das cartas
 
 // Regras que a roleta sorteia, na ordem das fatias.
@@ -30,6 +31,7 @@ export const REGRAS = [
   { id: 'propina', nome: 'Propina', texto: 'O juiz também ganha 1 ponto nesta rodada.' },
 ];
 const SEM_JUIZ = ['mesa', 'sorteio'];
+const NOMES_ROBOS = ['Tia Neide', 'Robson', 'Dona Marlene', 'Juninho', 'Seu Osvaldo', 'Creuza', 'Cleiton', 'Vó Dirce', 'Genival'];
 const EM_RODADA = ['passando', 'jogando', 'julgando', 'votando'];
 
 export class ErroDeJogo extends Error {}
@@ -78,11 +80,11 @@ export class Sala {
     this.fama = fama;
     this.jogadores = [];
     this.dono = null;
-    this.config = { meta: 5, baralho: this.opcoes[0].id };
+    this.config = { meta: 5, baralho: this.opcoes[0].id, tempo: 20, roleta: REGRAS.map((r) => r.id) };
     this.proximoId = 1;
     this.imagens = new Map(); // hash -> bytes do JPEG
     this.prazoImagens = 0;
-    this.tempoJogada = TEMPO_JOGADA;
+    this.tempoJogada = null; // em ms, no lugar do tempo escolhido na sala (para os testes)
     this.tempoRoleta = TEMPO_ROLETA;
     this.zerar();
   }
@@ -102,29 +104,55 @@ export class Sala {
     this.votos = new Map(); // quem vota -> autor da jogada
     this.automatica = false; // se o relógio escolheu no lugar do juiz ou de algum votante
     this.prazo = 0; // quando acaba o tempo da jogada atual
+    this.duracao = 0; // o tempo da jogada atual inteiro, em ms
+    this.abertura = 0; // até quando a roleta fica na frente das cartas
     for (const j of this.jogadores) { j.pontos = 0; j.mao = []; }
   }
 
   achar(id) { return this.jogadores.find((j) => j.id === id); }
   online() { return this.jogadores.filter((j) => j.online); }
+  // Sem nenhuma pessoa, ou com uma só e nenhum robô, a partida fica parada.
+  parada() { return this.online().length < 2 || !this.online().some((j) => !j.robo); }
 
   entrar(nome) {
-    if (this.jogadores.length >= MAX_JOGADORES) falha('A sala está cheia.');
     const base = limpar(nome, 16) || falha('Escreve teu nome primeiro.');
-    let final = base;
-    for (let n = 2; this.jogadores.some((j) => j.nome.toLowerCase() === final.toLowerCase()); n++) final = `${base} ${n}`;
-    const j = { id: this.proximoId++, token: randomUUID(), nome: final, online: true, pontos: 0, mao: [], perguntas: [], respostas: [] };
-    this.jogadores.push(j);
+    // Antes de começar, gente de verdade toma o lugar de um robô.
+    const robo = this.fase === 'lobby' && this.jogadores.length >= MAX_JOGADORES && this.jogadores.findLast((j) => j.robo);
+    if (robo) this.sair(robo.id);
+    const j = this.sentar(base);
     this.dono ??= j.id;
     if (this.fase !== 'lobby' && this.fase !== 'fim') this.completarMao(j);
     return j;
   }
 
+  sentar(base) {
+    if (this.jogadores.length >= MAX_JOGADORES) falha('A sala está cheia.');
+    let final = base;
+    for (let n = 2; this.jogadores.some((j) => j.nome.toLowerCase() === final.toLowerCase()); n++) final = `${base} ${n}`;
+    const j = { id: this.proximoId++, token: randomUUID(), nome: final, online: true, pontos: 0, mao: [], perguntas: [], respostas: [] };
+    this.jogadores.push(j);
+    return j;
+  }
+
+  porRobo(id) {
+    if (id !== this.dono) falha('Só quem criou a sala chama robô.');
+    if (this.fase !== 'lobby') falha('Robô só entra antes de começar.');
+    const livre = NOMES_ROBOS.find((n) => !this.jogadores.some((j) => j.nome === n)) ?? 'Robô';
+    this.sentar(livre).robo = true;
+  }
+
+  tirarRobo(id) {
+    if (id !== this.dono) falha('Só quem criou a sala tira robô.');
+    if (this.fase !== 'lobby') falha('Dá pra tirar robô só antes de começar.');
+    const robo = this.jogadores.findLast((j) => j.robo);
+    if (robo) this.sair(robo.id);
+  }
+
   voltar(token) {
     const j = this.jogadores.find((x) => x.token === token);
     if (!j) return;
-    // Com menos de dois na mesa o jogo estava parado: quem volta ganha o tempo inteiro.
-    if (!j.online && this.online().length < 2) this.marcarPrazo();
+    // Se o jogo estava parado, quem volta ganha o tempo inteiro.
+    if (!j.online && this.parada()) this.marcarPrazo();
     j.online = true;
     return j;
   }
@@ -175,7 +203,8 @@ export class Sala {
   }
 
   passarDono() {
-    this.dono = (this.online()[0] ?? this.jogadores[0])?.id ?? null;
+    const gente = this.jogadores.filter((j) => !j.robo);
+    this.dono = (gente.find((j) => j.online) ?? gente[0])?.id ?? null;
   }
 
   definirCartas(id, perguntas, respostas) {
@@ -203,11 +232,13 @@ export class Sala {
     for (const hash of this.imagens.keys()) if (!usadas.has(hash)) this.imagens.delete(hash);
   }
 
-  configurar(id, { meta, baralho }) {
+  configurar(id, { meta, baralho, tempo, roleta }) {
     if (id !== this.dono) falha('Só quem criou a sala muda isso.');
     if (this.fase !== 'lobby') falha('Dá pra mudar só antes de começar.');
     if ([3, 5, 7, 10].includes(meta)) this.config.meta = meta;
     if (this.opcoes.some((b) => b.id === baralho)) this.config.baralho = baralho;
+    if (TEMPOS.includes(tempo)) this.config.tempo = tempo;
+    if (Array.isArray(roleta)) this.config.roleta = REGRAS.map((r) => r.id).filter((r) => roleta.includes(r));
   }
 
   iniciar(id) {
@@ -248,10 +279,11 @@ export class Sala {
     }
   }
 
-  // Nunca repete a regra da rodada anterior.
+  // Nunca repete a regra da rodada anterior, a não ser que só haja uma. Sem nenhuma, a rodada é normal.
   sortearRegra() {
-    const opcoes = REGRAS.filter((r) => r.id !== this.regra);
-    return opcoes[randomInt(opcoes.length)].id;
+    const { roleta } = this.config;
+    const opcoes = roleta.length > 1 ? roleta.filter((r) => r !== this.regra) : roleta;
+    return opcoes.length ? opcoes[randomInt(opcoes.length)] : null;
   }
 
   novaRodada() {
@@ -286,10 +318,17 @@ export class Sala {
       this.jogadores.forEach((j, i) => { j.mao = maos.at(i - 1); });
     }
     if (this.regra === 'cegas') for (const j of this.jogadores) j.mao = embaralhar(j.mao);
-    this.marcarPrazo(this.tempoRoleta);
+    const extra = this.regra ? this.tempoRoleta : 0;
+    this.marcarPrazo(extra);
+    this.abertura = Date.now() + extra;
   }
 
-  marcarPrazo(extra = 0) { this.prazo = Date.now() + this.tempoJogada + extra; }
+  marcarPrazo(extra = 0) {
+    this.duracao = this.tempoJogada ?? this.config.tempo * 1000;
+    // Com a mesa cheia há mais o que ler antes de escolher.
+    if (['julgando', 'votando'].includes(this.fase)) this.duracao += TEMPO_LEITURA * Math.max(0, this.ordem.length - 4);
+    this.prazo = Date.now() + this.duracao + extra;
+  }
 
   emRodada() { return EM_RODADA.includes(this.fase); }
 
@@ -433,19 +472,41 @@ export class Sala {
   esgotar() {
     if (!this.emRodada() || !this.online().length) return;
     const { fase } = this;
-    if (fase === 'julgando' || fase === 'votando') this.automatica = true;
-    if (fase === 'julgando') return this.premiar([this.ordem[randomInt(this.ordem.length)]]);
+    if (fase === 'julgando') return this.escolherPor(this.achar(this.juiz));
     for (const j of this.online()) {
       if (this.fase !== fase) return; // a última escolha já fez o jogo seguir
-      if (this.pronto(j)) continue;
-      if (fase === 'passando') this.passar(j.id, j.mao[randomInt(j.mao.length)].id);
-      else if (fase === 'votando') this.votar(j.id, this.ordem.indexOf(embaralhar(this.ordem.filter((a) => a !== j.id))[0]));
-      else if (j.mao.length >= this.quantas()) this.jogar(j.id, embaralhar(j.mao).slice(0, this.quantas()).map((c) => c.id));
+      if (this.falta(j)) this.escolherPor(j);
     }
     if (this.fase !== fase) return;
     // Alguém ficou sem cartas para jogar, ou só o juiz está na mesa.
     if (fase === 'jogando' && this.jogadas.size) this.julgar();
     else this.marcarPrazo();
+  }
+
+  // Se a pessoa (ou o robô) ainda tem o que escolher nesta fase, e consegue.
+  falta(j) {
+    if (this.fase === 'julgando') return j.id === this.juiz;
+    return this.emRodada() && !this.pronto(j) && (this.fase !== 'jogando' || j.mao.length >= this.quantas());
+  }
+
+  // Escolhe no sorteio: serve para quem deixou o tempo acabar e para os robôs.
+  escolherPor(j) {
+    if (this.fase === 'julgando' || this.fase === 'votando') this.automatica = true;
+    if (this.fase === 'julgando') this.premiar([this.ordem[randomInt(this.ordem.length)]]);
+    else if (this.fase === 'passando') this.passar(j.id, j.mao[randomInt(j.mao.length)].id);
+    else if (this.fase === 'votando') this.votar(j.id, this.ordem.indexOf(embaralhar(this.ordem.filter((a) => a !== j.id))[0]));
+    else this.jogar(j.id, embaralhar(j.mao).slice(0, this.quantas()).map((c) => c.id));
+  }
+
+  roboDaVez() {
+    const robos = this.jogadores.filter((j) => j.robo && this.falta(j));
+    return robos[randomInt(robos.length || 1)];
+  }
+
+  // Quanto o próximo robô espera para agir, em ms: a roleta termina e dá tempo de ler as respostas.
+  pausaDoRobo() {
+    if (this.fase === 'julgando') return 3_000 + 1_000 * this.ordem.length;
+    return Math.max(0, this.abertura - Date.now()) + 700 + randomInt(1_100);
   }
 
   denovo(id) {
@@ -469,8 +530,9 @@ export class Sala {
       minimo: MIN_JOGADORES,
       baralhos: this.opcoes.map(({ id, nome, texto }) => ({ id, nome, texto })),
       nossas: { perguntas: soma('perguntas'), respostas: soma('respostas') },
-      jogadores: this.jogadores.map((j) => ({ id: j.id, nome: j.nome, pontos: j.pontos, online: j.online, jogou: this.jogadas.has(j.id), pronto: this.pronto(j), ganhou: this.ganhos.get(j.id) ?? 0 })),
-      roleta: REGRAS, regra: this.regra,
+      jogadores: this.jogadores.map((j) => ({ id: j.id, nome: j.nome, robo: !!j.robo, pontos: j.pontos, online: j.online, jogou: this.jogadas.has(j.id), pronto: this.pronto(j), ganhou: this.ganhos.get(j.id) ?? 0 })),
+      regras: REGRAS, tempos: TEMPOS,
+      roleta: REGRAS.filter((r) => this.config.roleta.includes(r.id)), regra: this.regra,
       pergunta: this.pergunta,
       nivelPergunta: this.pergunta ? this.fama.nivelPergunta(this.pergunta) : 0,
       subiram: this.subiram,
@@ -485,6 +547,7 @@ export class Sala {
           }))
         : [],
       resta: this.emRodada() ? Math.max(0, this.prazo - Date.now()) : 0, // ms até acabar o tempo
+      duracao: this.duracao,
       minha: this.ordem.filter((a) => this.jogadas.has(a)).indexOf(id),
       vencedores: this.vencedores,
     };

@@ -3,7 +3,6 @@ extends Control
 ## Segundos que faltam para a jogada, com um disco que vai se esvaziando.
 
 const LADO := 46.0
-const TOTAL := 20000.0
 const PRESSA := 5
 const TINTA := Color("1f1a20")
 const PAPEL := Color("fbfaf6")
@@ -12,10 +11,13 @@ const BRASA := Color("c2402a")
 const FONTE := preload("res://fontes/sansita.woff2")
 
 var prazo: int
+## O tempo inteiro da jogada, em ms.
+var total: float
 
 
-func _init(ate: int) -> void:
+func _init(ate: int, inteiro: float) -> void:
 	prazo = ate
+	total = maxf(1.0, inteiro)
 	custom_minimum_size = Vector2(LADO, LADO)
 	mouse_filter = MOUSE_FILTER_IGNORE
 
@@ -35,7 +37,7 @@ func _draw() -> void:
 		r *= 1.0 + 0.14 * pow(fmod(resta / 1000.0, 1.0), 3.0)
 	draw_circle(c + Vector2(1, 3), r, Color(0.05, 0.03, 0.06, 0.4), true, -1, true)
 	draw_circle(c, r, TINTA, true, -1, true)
-	var parte := clampf(resta / TOTAL, 0.0, 1.0)
+	var parte := clampf(resta / total, 0.0, 1.0)
 	if parte > 0.0:
 		draw_arc(c, r - 5, -PI / 2, -PI / 2 + TAU * parte, 48, BRASA if pressa else CERVEJA, 5.0, true)
 	var t := str(segundos)
