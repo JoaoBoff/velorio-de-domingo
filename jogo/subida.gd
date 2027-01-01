@@ -1,6 +1,6 @@
 class_name Subida
 extends Control
-## Animação de quando uma carta vira épica ou lendária: ela gira no meio da tela e, num clarão, mostra o nível novo.
+## Animação de quando uma carta vira única ou lendária: ela vira de costas no meio da tela e, num clarão, volta no nível novo.
 ## Some sozinha; um toque fecha antes.
 
 const FONTE := preload("res://fontes/sansita.woff2")
@@ -8,15 +8,15 @@ const ESTOURO := preload("res://sombreadores/estouro.gdshader")
 const ESPERA := 1.1
 const LEITURA := 2.6
 
-var _antes: Control
-var _depois: Control
+var _antes: Carta
+var _depois: Carta
 var _carta: Control
 var _titulo: Label
 var _luz: ShaderMaterial
 
 
 ## antes e depois são a mesma carta, já desenhada em cada nível.
-func _init(antes: Control, depois: Control, titulo: String, cor: Color) -> void:
+func _init(antes: Carta, depois: Carta, titulo: String, cor: Color) -> void:
 	_antes = antes
 	_depois = depois
 	_luz = ShaderMaterial.new()
@@ -39,10 +39,11 @@ func _ready() -> void:
 	_carta = Control.new()
 	_carta.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(_carta)
-	for f: Control in [_antes, _depois]:
+	for f: Carta in [_antes, _depois]:
+		f.position = -f.custom_minimum_size / 2
 		_carta.add_child(f)
-	# Transparente em vez de escondida: escondida, ela não calcularia as linhas do texto.
-	_depois.modulate.a = 0.0
+	_depois.volta = PI
+	_depois.visible = false
 	_titulo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_titulo.mouse_filter = MOUSE_FILTER_IGNORE
 	_titulo.add_theme_font_override("font", FONTE)
@@ -65,7 +66,8 @@ func _ready() -> void:
 	# Treme juntando força.
 	for i in 7:
 		t.tween_property(_carta, "rotation", (0.012 + i * 0.006) * (1 if i % 2 == 0 else -1), 0.05)
-	t.tween_property(_carta, "scale:x", 0.0, 0.13).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	t.tween_callback(func() -> void: _antes.virar(true))
+	t.tween_interval(0.5)
 	t.tween_callback(_virar)
 	t.tween_property(_carta, "scale", Vector2.ONE * 1.12, 0.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	t.parallel().tween_property(_carta, "rotation", 0.0, 0.2)
@@ -78,19 +80,16 @@ func _ready() -> void:
 
 func _aparecer() -> void:
 	mouse_filter = MOUSE_FILTER_STOP
-	# Só agora o texto já quebrou as linhas; antes disso ele esticaria a carta.
-	for f: Control in [_antes, _depois]:
-		f.size = f.custom_minimum_size
-		f.position = -f.size / 2
-
 
 func _por(valor: float, nome: String) -> void:
 	_luz.set_shader_parameter(nome, valor)
 
 
 func _virar() -> void:
+	# Os versos são iguais, então a troca não aparece.
 	_antes.visible = false
-	_depois.modulate.a = 1.0
+	_depois.visible = true
+	_depois.virar(false)
 	var t := create_tween().set_parallel()
 	t.tween_method(_por.bind("clarao"), 0.9, 0.0, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	t.tween_method(_por.bind("halo"), 1.5, 1.0, 1.2)

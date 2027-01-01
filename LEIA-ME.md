@@ -5,7 +5,7 @@ Jogo de cartas de humor pesado para 3 a 10 pessoas, no navegador (PC e celular).
 - `jogo/`: cliente em Godot 4.8
 - `servidor/`: salas e regras em Node, e também entrega o jogo pronto (`servidor/public`)
 - `servidor/baralhos/`: baralhos que vêm com o jogo
-- `arte/mamulengo/`: o pacote dos bonecos, com o guia de estilo (`ESTILO.md`), as referências e o código que faz os modelos
+- `arte/mamulengo/`: o pacote dos bonecos, com o guia de estilo (`ESTILO.md`), o guia das cartas, as referências e o código que faz os modelos e as cartas
 - `arte/gerar.py`: esculpe a plateia e as flores das coroas
 
 No cliente, `mesa.gd` é a cena 3D (circo, plateia, bonecos, cartas na mesa), `main.gd` são as telas por cima dela e `recorte.gd` é o papel recortado dos botões e painéis.
@@ -23,7 +23,13 @@ A mesa de teste (`arte/mamulengo/modelos/jogo/mesa.html`) procura os modelos num
 
 Para criar outro, segue `arte/mamulengo/modelos/jogo/LEIAME.md`, põe o `.glb` em `jogo/bonecos` com o mesmo importador dos outros (`importar.gd`; copia o `.import` de um deles), acrescenta no fim de `TODAS`, aumenta `FIGURAS` em `servidor/jogo.js` e inclui o arquivo em `exclude_filter`, no `export_presets.cfg`.
 
-As cartas com nível são desenhadas por `sombreadores/carta_especial.gdshader` (borda, fundo e brilho), e `subida.gd` é a animação de quando uma carta vira épica ou lendária.
+## Arte das cartas
+
+Também é do pacote: antes de mexer, lê `arte/mamulengo/cartas/ESTETICA-CARTAS.md`. As imagens e o `cartas.json` ficam em `jogo/cartas` e entram sem redesenhar.
+
+- `carta.gd` monta a carta: imagem, texto em Zilla Slab na maior letra que cabe, reflexo, resplendor, cintilar, inclinação e virada. Os efeitos estão em `sombreadores/carta_arte.gdshader` e `raios.gdshader`.
+- `mesa.gd` usa as mesmas imagens nas cartas 3D, e `subida.gd` é a animação de quando uma resposta vira única ou lendária.
+- O pacote tem uma pergunta só, então pergunta com nível não muda de cara: o aviso escrito é que conta.
 
 ## Baralhos
 
@@ -55,7 +61,7 @@ Em "Minhas cartas", o botão **Importar** abre um arquivo `.json` neste formato:
 
 Toda rodada começa com a roleta, que sorteia uma regra para a mesa (nunca a mesma duas vezes seguidas). As regras estão na lista `REGRAS`, em `servidor/jogo.js`. Para tirar uma do jogo, basta apagar a linha dela. Quem cria a sala escolhe em **Ajustes** quais delas entram na partida, ou joga sem roleta.
 
-## Cartas raras, épicas e lendárias
+## Cartas raras, únicas e lendárias
 
 O nível de cada carta é automático e sai do que acontece nas partidas (`servidor/fama.js`).
 

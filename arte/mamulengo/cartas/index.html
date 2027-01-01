@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cartas mamulengo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --fundo:#231425; --veludo:#3d2138; --creme:#f1dfb4; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; overflow-x:hidden; color:var(--creme); font-family:'Zilla Slab',Georgia,serif;
+         background: radial-gradient(ellipse at 50% 20%, var(--veludo), var(--fundo) 70%) fixed; }
+  header { text-align:center; padding:22px 16px 4px; }
+  h1 { margin:0; font-size:26px; }
+  header p { margin:4px 0 12px; opacity:.75; }
+  .controles { display:flex; gap:8px; justify-content:center; flex-wrap:wrap; }
+  input, button { font:600 15px 'Zilla Slab',Georgia,serif; border-radius:8px; border:1px solid #f1dfb455;
+                  background:#17101a; color:var(--creme); padding:8px 14px; }
+  input { width:min(420px,90vw); }
+  button { cursor:pointer; }
+  button:hover { border-color:var(--creme); }
+  main { display:flex; flex-wrap:wrap; justify-content:center; align-items:flex-start; gap:10px 4px; padding:20px 8px 40px; }
+  figure { margin:0; width:var(--w); text-align:center; position:relative; z-index:1; }
+  figure.fundo { z-index:0; }
+  figcaption { font-weight:700; font-size:17px; margin-top:2px; }
+  figcaption small { display:block; font-weight:600; opacity:.65; font-size:13px; }
+  main { --w:clamp(210px, 19vw, 330px); }
+
+  .carta { position:relative; width:var(--w); aspect-ratio:1080/1512; perspective:1100px; cursor:pointer; isolation:isolate; }
+  .miolo { position:absolute; inset:0; transform-style:preserve-3d; transition:transform .45s cubic-bezier(.2,.8,.3,1);
+           transform: translateY(var(--sobe,0)) rotateX(var(--rx,0deg)) rotateY(calc(var(--ry,0deg) + var(--vira,0deg))); }
+  .carta:hover .miolo { --sobe:-10px; }
+  .carta.virada .miolo { --vira:180deg; }
+  .face { position:absolute; inset:0; backface-visibility:hidden; -webkit-backface-visibility:hidden; }
+  .face img { position:absolute; inset:0; width:100%; height:100%; filter:drop-shadow(0 12px 14px #0009); }
+  .verso { transform:rotateY(180deg); }
+  .texto { position:absolute; display:flex; align-items:center; justify-content:center; text-align:center;
+           font-weight:700; line-height:1.12; overflow:hidden; }
+  .texto span { display:block; max-width:100%; text-wrap:balance; }
+
+  .brilho { position:absolute; inset:0; pointer-events:none; mix-blend-mode:screen;
+    background:linear-gradient(112deg, transparent 40%, var(--cor-brilho,#fff) 50%, transparent 60%);
+    background-size:320% 100%; background-repeat:no-repeat; background-position:var(--bx,120%) 0;
+    -webkit-mask-size:100% 100%; mask-size:100% 100%; animation:varrer 4.2s ease-in-out infinite; }
+  .carta:hover .brilho { animation:none; }
+  @keyframes varrer { 0%,55% { background-position:120% 0; } 90%,100% { background-position:-20% 0; } }
+
+  .raios { position:absolute; width:170%; aspect-ratio:1; translate:-50% -50%; z-index:-1; pointer-events:none; border-radius:50%;
+    background:repeating-conic-gradient(#ffd76a55 0 6deg, transparent 6deg 18deg);
+    -webkit-mask:radial-gradient(closest-side, #000 25%, transparent 78%); mask:radial-gradient(closest-side, #000 25%, transparent 78%);
+    animation:girar 38s linear infinite; }
+  @keyframes girar { to { rotate:360deg; } }
+  .raios { transition:opacity .3s; }
+  .carta.virada .raios { opacity:0; }
+  canvas.po { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  .faisca { position:absolute; width:11%; aspect-ratio:1; translate:-50% -50%; pointer-events:none; background:#fff;
+    clip-path:polygon(50% 0,56% 44%,100% 50%,56% 56%,50% 100%,44% 56%,0 50%,44% 44%);
+    animation:piscar 2.6s ease-in-out infinite; opacity:0; }
+  @keyframes piscar { 0%,62%,100% { opacity:0; scale:.2; rotate:0deg; } 78% { opacity:.95; scale:1; rotate:45deg; } }
+
+  body.prancha { background:var(--fundo); }
+  body.prancha header .controles, body.prancha header p { display:none; }
+  body.prancha main { --w:330px; max-width:1720px; margin:0 auto; }
+  body.prancha .miolo, body.prancha .brilho, body.prancha .faisca, body.prancha .raios { animation:none; transition:none; }
+  body.prancha .brilho, body.prancha .faisca, body.prancha canvas.po { display:none; }
+  .quebra { flex-basis:100%; height:0; }
+  @media (prefers-reduced-motion: reduce) { .brilho, .faisca, .raios { animation:none; } canvas.po { display:none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cada raridade é um objeto diferente</h1>
+  <p>Passe o mouse para ver o brilho. Clique para virar. O texto é do jogo, não da imagem.</p>
+  <div class="controles">
+    <input id="teste" placeholder="Escreva um texto para testar nas cartas brancas" maxlength="140">
+    <button id="virar">Virar todas</button>
+  </div>
+</header>
+<main></main>
+
+<script>
+const EXEMPLOS = {
+  pergunta: 'O que o síndico esconde no salão de festas?',
+  comum: 'Um pavê vencido.',
+  rara: 'Multa por respirar.',
+  unica: 'Meu tio explicando criptomoeda no churrasco.',
+  lendaria: 'O olho do Finado Jurandir.'
+};
+const LEGENDA = {
+  pergunta: ['Pergunta', 'matriz de xilogravura'], comum: ['Comum', 'folheto de cordel'], rara: ['Rara', 'azulejo de sobrado'],
+  unica: ['Única', 'couro do boi de festa'], lendaria: ['Lendária', 'talha dourada'],
+  'verso-pergunta': ['Verso', 'das perguntas'], 'verso-resposta': ['Verso', 'de todas as respostas']
+};
+const prancha = location.search.includes('prancha');
+if (prancha) document.body.classList.add('prancha');
+
+const el = (tag, cls, pai) => { const e = document.createElement(tag); if (cls) e.className = cls; pai?.appendChild(e); return e; };
+const pc = (v, total) => (v / total * 100) + '%';
+const cartas = [];
+
+function montar(nome, layout, soVerso) {
+  const [IW, IH] = layout.imagem;
+  const info = soVerso ? null : layout.cartas[nome];
+  const fig = el('figure', '', document.querySelector('main'));
+  const carta = el('div', 'carta', fig);
+  if (info?.efeito === 'resplendor') {
+    fig.classList.add('fundo');
+    const raios = el('div', 'raios', carta);
+    raios.style.left = pc(info.centro[0], IW); raios.style.top = pc(info.centro[1], IH);
+  }
+  const miolo = el('div', 'miolo', carta);
+  const frente = el('div', 'face', miolo);
+  const img = el('img', '', frente);
+  img.src = `png/${nome}.png`;
+  img.alt = LEGENDA[nome].join(', ');
+  let texto = null;
+  if (info) {
+    const [x, y, w, h] = info.texto;
+    const caixa = el('div', 'texto', frente);
+    Object.assign(caixa.style, { left: pc(x, IW), top: pc(y, IH), width: pc(w, IW), height: pc(h, IH), color: info.cor });
+    texto = el('span', '', caixa);
+    texto.textContent = EXEMPLOS[nome];
+    if (info.brilho) {
+      const b = el('div', 'brilho', frente);
+      b.style.webkitMaskImage = b.style.maskImage = `url(${info.brilho})`;
+      if (info.efeito === 'resplendor') b.style.setProperty('--cor-brilho', '#fff3c4');
+    }
+    for (const [i, [px, py]] of (info.pontos || []).entries()) {
+      const f = el('div', 'faisca', frente);
+      f.style.left = pc(px - 8, IW); f.style.top = pc(py - 8, IH); f.style.animationDelay = (i * 0.43) + 's';
+    }
+    if (info.efeito === 'resplendor' && !prancha) poeira(el('canvas', 'po', frente));
+    const verso = el('div', 'face verso', miolo);
+    el('img', '', verso).src = layout.versos[nome === 'pergunta' ? 'pergunta' : 'resposta'];
+    carta.addEventListener('click', () => carta.classList.toggle('virada'));
+    cartas.push({ nome, info, carta, texto });
+  }
+  carta.addEventListener('pointermove', e => {
+    const r = carta.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    miolo.style.setProperty('--ry', ((x - .5) * 16) + 'deg');
+    miolo.style.setProperty('--rx', ((.5 - y) * 12) + 'deg');
+    miolo.style.setProperty('--bx', (110 - x * 120) + '%');
+  });
+  carta.addEventListener('pointerleave', () => ['--rx', '--ry', '--bx'].forEach(p => miolo.style.removeProperty(p)));
+  const cap = el('figcaption', '', fig);
+  cap.textContent = LEGENDA[nome][0];
+  el('small', '', cap).textContent = LEGENDA[nome][1];
+}
+
+// o maior tamanho de letra em que o texto cabe na caixa
+function ajustar() {
+  for (const { info, carta, texto } of cartas) {
+    const escala = carta.clientWidth / 1080, caixa = texto.parentElement;
+    let lo = 8, hi = info.tamanho * escala;
+    for (let i = 0; i < 12; i++) {
+      const meio = (lo + hi) / 2;
+      texto.style.fontSize = meio + 'px';
+      if (texto.offsetHeight <= caixa.clientHeight && texto.scrollWidth <= texto.clientWidth + 1) lo = meio; else hi = meio;
+    }
+    texto.style.fontSize = lo + 'px';
+  }
+}
+
+function poeira(cv) {
+  cv.width = 540; cv.height = 756;
+  const g = cv.getContext('2d');
+  const graos = Array.from({ length: 34 }, () => ({ x: 40 + Math.random() * 460, y: Math.random() * 756,
+    r: 1 + Math.random() * 2.6, v: 12 + Math.random() * 30, f: Math.random() * 6.3 }));
+  let antes = 0;
+  requestAnimationFrame(function passo(t) {
+    const dt = Math.min(.05, (t - antes) / 1000); antes = t;
+    g.clearRect(0, 0, cv.width, cv.height);
+    for (const p of graos) {
+      p.y -= p.v * dt; p.f += dt * 2;
+      if (p.y < -5) p.y = 760;
+      g.globalAlpha = .35 + .55 * Math.abs(Math.sin(p.f));
+      g.fillStyle = '#ffe08a'; g.shadowColor = '#ffb300'; g.shadowBlur = 8;
+      g.beginPath(); g.arc(p.x + Math.sin(p.f) * 8, p.y, p.r, 0, 7); g.fill();
+    }
+    requestAnimationFrame(passo);
+  });
+}
+
+fetch('cartas.json').then(r => r.json()).then(async layout => {
+  ['pergunta', 'comum', 'rara', 'unica', 'lendaria'].forEach(n => montar(n, layout));
+  if (prancha) {
+    el('div', 'quebra', document.querySelector('main'));
+    ['verso-pergunta', 'verso-resposta'].forEach(n => montar(n, layout, true));
+  }
+  await document.fonts.load('700 40px "Zilla Slab"').catch(() => {});
+  ajustar();
+  addEventListener('resize', ajustar);
+  document.getElementById('teste').addEventListener('input', e => {
+    for (const c of cartas) if (c.nome !== 'pergunta') c.texto.textContent = e.target.value || EXEMPLOS[c.nome];
+    ajustar();
+  });
+  document.getElementById('virar').addEventListener('click', () => {
+    const alguma = cartas.some(c => !c.carta.classList.contains('virada'));
+    cartas.forEach(c => c.carta.classList.toggle('virada', alguma));
+  });
+  window.previaPronta = { cartas, ajustar };
+});
+</script>
+</body>
+</html>

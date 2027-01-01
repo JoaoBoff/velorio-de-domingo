@@ -16,6 +16,7 @@ Se quem vai receber é uma IA (Claude Code, por exemplo), coloque a pasta dentro
 | Caminho | Conteúdo |
 |---|---|
 | `ESTILO.md` | Regras, paleta, materiais, proporções, elenco e luz. |
+| `cartas/` | Frentes, versos, máscaras de brilho e o guia `ESTETICA-CARTAS.md` (vem em `pacote-cartas.zip`). |
 | `referencias/` | A direção aprovada, o elenco final e o que evitar. |
 | `modelos/jogo/glb/` | Os modelos para o jogo: 13 bonecos, banco e mesa. |
 | `modelos/jogo/retratos/` | Uma imagem de cada boneco (720 × 900). |
@@ -27,6 +28,13 @@ Se quem vai receber é uma IA (Claude Code, por exemplo), coloque a pasta dentro
 | `modelos/jogo/LEIAME.md` | Ficha técnica e importação por engine. |
 | `modelos/mamulengo.py` | O estudo original que definiu o estilo. |
 | `modelos/jogo/blend/` | Opcional, vem em `pacote-mamulengo-blender.zip`: os arquivos do Blender para editar à mão. |
+
+## Cartas
+
+Extraia `pacote-cartas.zip` no mesmo lugar deste pacote e mande para a IA do projeto:
+
+> Leia `pacote-mamulengo/cartas/ESTETICA-CARTAS.md`. Use os PNG e o `cartas.json` sem redesenhar, escreva o texto
+> por código, reproduza os efeitos de `cartas/index.html` e compare o resultado com `cartas/prancha.png`.
 
 ## Colocar no jogo
 

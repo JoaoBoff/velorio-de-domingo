@@ -112,7 +112,9 @@ Os GLB trazem cor, relevo e brilho assados, mas **a aparência depende da luz**.
 
 Os retratos usam a luz definida em `fotografar()`, no `modelos/jogo/kit.py`.
 
-## Cartas e interface (sugestão, tirada da mesa de teste)
+## Cartas e interface
 
-Verso da carta `#17141c`, borda `#e9e2cf`, anel dourado `#e0ac3c`. Botões creme `#f1dfb4` com contorno
-`#231a1c`, destaque `#c1362c` ou `#1f6f86`, fonte serifada (Georgia).
+As cartas têm guia próprio: `cartas/ESTETICA-CARTAS.md`. Cada raridade é um objeto diferente (xilogravura,
+cordel, azulejo, boi de festa, talha dourada), nunca a mesma carta em outra cor.
+
+Botões creme `#f1dfb4` com contorno `#231a1c`, destaque `#c1362c` ou `#1f6f86`, fonte Zilla Slab.

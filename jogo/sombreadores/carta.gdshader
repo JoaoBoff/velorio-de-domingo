@@ -1,14 +1,17 @@
 shader_type spatial;
-// Um lado de uma carta. tipo 0: verso, 1: papel com o texto da textura, 2: papel com riscos.
+render_mode blend_mix, depth_draw_always, cull_back;
+// Um lado da carta na mesa 3D: a imagem do pacote, com o texto do jogo por cima.
 #include "res://sombreadores/luz.gdshaderinc"
-uniform int tipo = 0;
-uniform vec3 cor : source_color = vec3(0.745, 0.413, 0.045);
-uniform sampler2D face : source_color, filter_linear_mipmap_anisotropic;
-uniform vec4 recorte = vec4(0.0, 0.0, 1.0, 1.0);
-uniform float brilho = 0.0;
+#include "res://sombreadores/brilho.gdshaderinc"
+uniform sampler2D arte : source_color, filter_linear_mipmap_anisotropic;
+uniform sampler2D mascara : filter_linear_mipmap;
+uniform sampler2D escrito : source_color, filter_linear;
+// Pedaço de `escrito` que é desta carta. Sem largura, a carta não tem texto.
+uniform vec4 recorte = vec4(0.0);
+uniform vec3 cor_brilho : source_color = vec3(1.0);
+uniform bool reflete = false;
+uniform float venceu = 0.0;
 uniform float apagado = 0.0;
-uniform int nivel = 0;
-uniform float clarao = 0.0;
 varying vec3 mundo;
 
 void vertex() {
@@ -16,28 +19,23 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 c = cor;
-	if (tipo == 0) {
-		// O verso do pacote Mamulengo: preto, borda de osso e um anel, da cor do baralho.
-		vec2 p = (UV - 0.5) * vec2(1.0, 1.4);
-		float r = abs(length(p) - 0.19), aa = fwidth(p.x) + 0.004;
-		c = mix(cor, vec3(0.0086, 0.0070, 0.0116), smoothstep(0.024 - aa, 0.024 + aa, r));
-		vec2 m = abs(p) - vec2(0.43, 0.63);
-		c = mix(c, vec3(0.814, 0.761, 0.624), smoothstep(-aa, aa, max(m.x, m.y)));
-	} else if (tipo == 1) {
-		c = texture(face, recorte.xy + UV * recorte.zw).rgb;
-	} else {
-		float linha = step(abs(fract(UV.y * 8.0) - 0.5), 0.2) * step(0.12, UV.x) * step(UV.x, UV.y > 0.4 ? 0.6 : 0.86);
-		c = mix(vec3(0.93), vec3(0.55), linha * step(0.12, UV.y) * step(UV.y, 0.5));
+	vec4 c = texture(arte, UV);
+	if (c.a < 0.04) discard;
+	if (recorte.z > 0.0) {
+		// A textura do texto é desenhada na hora e não tem mipmap: lê vários pontos dentro do pixel.
+		vec4 t = vec4(0.0);
+		for (int i = 0; i < 12; i++) {
+			vec2 p = UV + dFdx(UV) * (float(i % 3) / 3.0 - 0.333) + dFdy(UV) * (float(i / 3) / 4.0 - 0.375);
+			t += texture(escrito, recorte.xy + p * recorte.zw) / 12.0;
+		}
+		c.rgb = mix(c.rgb, t.rgb / max(t.a, 0.01), t.a);
 	}
-	ALBEDO = c * (1.0 - 0.5 * apagado);
-	EMISSION = vec3(1.0, 0.72, 0.18) * c * brilho;
-	if (nivel > 0) {
-		// O brilho da carta especial passa por cima do papel, já que a face é uma imagem parada.
-		vec3 luz = nivel == 1 ? vec3(0.35, 0.68, 1.0) : (nivel == 2 ? vec3(0.72, 0.42, 1.0) : vec3(1.0, 0.78, 0.35));
-		float passa = fract(TIME * 0.22 + mundo.x) * 4.0 - 1.0;
-		EMISSION += (luz * smoothstep(0.35, 0.0, abs(UV.x + UV.y * 0.5 - passa)) * 0.17 * float(nivel) + c * 0.10 * float(nivel) + vec3(0.85, 0.66, 0.30) * clarao) * (1.0 - 0.8 * apagado);
-	}
+	// A luz da mesa soma mais que 1, e sem isto o papel de cordel estourava no branco.
+	c.rgb *= 0.70;
+	ALBEDO = c.rgb * (1.0 - 0.5 * apagado);
+	ALPHA = c.a;
+	EMISSION = vec3(1.0, 0.72, 0.18) * c.rgb * venceu;
+	if (reflete) EMISSION += cor_brilho * faixa(UV, varrer(TIME)) * texture(mascara, UV).a * 0.6 * (1.0 - apagado);
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.1;
 	facho = luz_do_facho(mundo);
