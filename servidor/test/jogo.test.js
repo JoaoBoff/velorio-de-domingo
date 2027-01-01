@@ -619,3 +619,20 @@ test('bonecos: cada um com o seu, e a troca só vale antes de começar', () => {
   s.iniciar(1);
   assert.throws(() => s.trocarFigura(1));
 });
+
+test('cada boneco tem o seu arquivo para o navegador baixar', async () => {
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'bonecos-'));
+  fs.cpSync(new URL('../public/bonecos', import.meta.url), path.join(pasta, 'bonecos'), { recursive: true });
+  const nomes = fs.readdirSync(path.join(pasta, 'bonecos'));
+  assert.equal(nomes.length, FIGURAS);
+  const srv = criarServidor({ pasta });
+  await new Promise((ok) => srv.listen(0, ok));
+  try {
+    const r = await fetch(`http://127.0.0.1:${srv.address().port}/bonecos/${nomes[0]}`);
+    assert.equal(r.status, 200);
+    assert.deepEqual(Buffer.from(await r.arrayBuffer()), fs.readFileSync(path.join(pasta, 'bonecos', nomes[0])));
+  } finally {
+    srv.close();
+    fs.rmSync(pasta, { recursive: true });
+  }
+});

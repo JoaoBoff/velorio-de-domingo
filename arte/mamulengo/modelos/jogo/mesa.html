@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mesa de teste · Mamulengo</title>
+<style>
+  :root{--fundo:#231425;--papel:#f1dfb4;--tinta:#231a1c;--verm:#c1362c;--azul:#1f6f86;--ouro:#efb62c}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--fundo);font:15px/1.35 Georgia,"Times New Roman",serif;color:var(--papel)}
+  canvas{display:block}
+  header{position:fixed;left:18px;top:14px;pointer-events:none}
+  h1{margin:0;font-size:22px;letter-spacing:.02em}
+  header p{margin:2px 0 0;opacity:.7;font-size:13px}
+  .barra{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:8px;flex-wrap:wrap;justify-content:center;width:max-content;max-width:96vw}
+  button{font:inherit;background:var(--papel);color:var(--tinta);border:2px solid var(--tinta);border-radius:6px;padding:6px 14px;cursor:pointer;box-shadow:0 3px 0 #0006}
+  button:hover{background:#fff4d2}
+  button:active{transform:translateY(2px);box-shadow:0 1px 0 #0006}
+  button[aria-pressed="true"]{background:var(--verm);color:#fff4d2}
+  .modo button[aria-pressed="true"]{background:var(--azul)}
+  .modo{position:fixed;right:18px;top:16px;display:flex;gap:8px}
+  .ficha{position:fixed;left:18px;bottom:76px;max-width:300px;background:var(--papel);color:var(--tinta);border:2px solid var(--tinta);border-top:8px solid var(--verm);border-radius:6px;padding:10px 14px;display:none}
+  .ficha b{display:block;font-size:19px}
+  .ficha small{display:block;opacity:.65;margin-top:6px}
+  #aviso{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;pointer-events:none}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<header><h1>Mesa de teste</h1><p>Clique num boneco. Arraste para girar, role para aproximar.</p></header>
+<nav class="modo"><button id="m-fila" aria-pressed="true">Fila</button><button id="m-mesa" aria-pressed="false">Mesa</button></nav>
+<div class="ficha" id="ficha"><b></b><span></span><small></small></div>
+<div class="barra" id="barra"></div>
+<div id="aviso">Carregando os bonecos…</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const ELENCO = [
+  ['coveiro', 'Tião Coveiro', 'Já separou o seu lugar na mesa.'],
+  ['viuva', 'Dona Perpétua', 'Seis alianças e nenhuma explicação.'],
+  ['padre', 'Padre Onofre', 'Ouviu coisa pior no confessionário.'],
+  ['executivo', 'Doutor Astolfo', 'Cobra juros até da risada.'],
+  ['atendente', 'Keila do SAC', 'Vai estar anotando a sua carta.'],
+  ['estagiario', 'Estagiário Enzo', 'Não remunerado, mas participativo.'],
+  ['tio', 'Tio Valdir', 'É pavê ou é pra jogar?'],
+  ['peao', 'Compadre Tonho', 'Segura, que essa carta é braba.'],
+  ['perua', 'Dona Shirley', 'Querida, essa carta foi de quinta.'],
+  ['zumbi', 'Finado Jurandir', 'Perdeu o olho na rodada passada.'],
+  ['soldado', 'Cabo Nogueira', 'Preparado para o fim. E para o banheiro.'],
+  ['profeta', 'Profeta Severino', 'O fim vem depois desta rodada.'],
+  ['sindico', 'Seu Adalberto', 'Multa por respirar.'],
+];
+const CLIPES = [['parado', 'Parado'], ['falando', 'Falando'], ['rindo', 'Rindo'], ['venceu', 'Venceu'], ['perdeu', 'Perdeu']];
+const ASSENTO = .31;
+
+const tela = () => [innerWidth || 1280, innerHeight || 720];
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(...tela());
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.NeutralToneMapping;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#231425');
+scene.fog = new THREE.Fog('#231425', 9, 18);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), .04).texture;
+scene.environmentIntensity = .38;
+
+const camera = new THREE.PerspectiveCamera(30, tela()[0] / tela()[1], .05, 50);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.maxPolarAngle = 1.55;
+controls.minDistance = .8;
+controls.maxDistance = 12;
+
+const sol = new THREE.DirectionalLight('#ffeedd', 2.4);
+sol.position.set(-3, 5, 4);
+sol.castShadow = true;
+sol.shadow.mapSize.set(2048, 2048);
+Object.assign(sol.shadow.camera, { left: -3.5, right: 3.5, top: 3.5, bottom: -3.5 });
+sol.shadow.bias = -.0004;
+sol.shadow.normalBias = .01;
+const contra = new THREE.DirectionalLight('#ffb36b', 1.4);
+contra.position.set(3, 2.5, -3);
+const frio = new THREE.DirectionalLight('#9db4ff', .7);
+frio.position.set(4, 1.5, 2);
+scene.add(sol, contra, frio, new THREE.HemisphereLight('#c9b6ff', '#3a2030', .35));
+
+const chao = new THREE.Mesh(new THREE.CircleGeometry(12, 64), new THREE.MeshStandardMaterial({ color: '#3a2238', roughness: .95 }));
+chao.rotation.x = -Math.PI / 2;
+chao.receiveShadow = true;
+const degrau = new THREE.Mesh(new THREE.BoxGeometry(5.2, .55, .8), new THREE.MeshStandardMaterial({ color: '#4a2a45', roughness: .9 }));
+degrau.position.set(0, .275, -.95);
+degrau.receiveShadow = degrau.castShadow = true;
+scene.add(chao, degrau);
+
+const loader = new GLTFLoader();
+const carregar = nome => loader.loadAsync(`glb/${nome}.glb`);
+const sombrear = obj => obj.traverse(o => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; o.frustumCulled = false; } });
+
+const verso = new THREE.MeshStandardMaterial({ color: '#17141c', roughness: .5 });
+const borda = new THREE.MeshStandardMaterial({ color: '#e9e2cf', roughness: .6 });
+const selo = new THREE.MeshStandardMaterial({ color: '#e0ac3c', roughness: .3, metalness: 1 });
+function leque() {
+  const grupo = new THREE.Group();
+  [-24, -8, 8, 24].forEach((graus, i) => {
+    const carta = new THREE.Group();
+    const corpo = new THREE.Mesh(new THREE.BoxGeometry(.083, .122, .003), borda);
+    const miolo = new THREE.Mesh(new THREE.PlaneGeometry(.072, .111), verso);
+    const costas = miolo.clone();
+    costas.rotation.y = Math.PI;
+    const anel = new THREE.Mesh(new THREE.TorusGeometry(.016, .003, 8, 24), selo);
+    corpo.position.y = miolo.position.y = .086;
+    miolo.position.z = .0017;
+    costas.position.set(0, .086, -.0017);
+    anel.position.set(0, .093, .0022);
+    carta.add(corpo, miolo, costas, anel);
+    carta.rotation.z = -THREE.MathUtils.degToRad(graus);
+    carta.position.z = .0045 * i;
+    grupo.add(carta);
+  });
+  sombrear(grupo);
+  return grupo;
+}
+
+const bonecos = [];
+let modo = 'fila', escolhido = null, clipeAtual = 'parado', voo = null;
+
+function lugar(i) {
+  if (modo === 'mesa') {
+    const a = i / ELENCO.length * Math.PI * 2;
+    const raio = (3.15 + .56) * .36;
+    const pos = new THREE.Vector3(Math.sin(a) * raio, ASSENTO, Math.cos(a) * raio);
+    return { pos, giro: a + Math.PI };
+  }
+  const atras = i >= 7;
+  const x = atras ? (i - 7 - 2.5) * .70 : (i - 3) * .70;
+  return { pos: new THREE.Vector3(x, atras ? ASSENTO + .55 : ASSENTO, atras ? -.95 : .15), giro: 0 };
+}
+
+function visao() {
+  const largo = Math.max(1, 1.75 / camera.aspect);
+  return modo === 'mesa'
+    ? { alvo: new THREE.Vector3(0, .5, 0), de: new THREE.Vector3(0, 3.1, 5.4 * largo) }
+    : { alvo: new THREE.Vector3(0, .80, -.3), de: new THREE.Vector3(0, 1.55, 6.0 * largo) };
+  // largo afasta a câmera em janelas estreitas para ninguém ficar cortado
+}
+
+function voar(alvo, de) {
+  voo = { t: 0, a0: controls.target.clone(), p0: camera.position.clone(), a1: alvo, p1: de };
+}
+
+function tocar(b, nome) {
+  const proximo = b.acoes[nome];
+  if (!proximo || b.acao === proximo) return;
+  proximo.reset().fadeIn(.25).play();
+  b.acao?.fadeOut(.25);
+  b.acao = proximo;
+}
+
+function marcarClipe(nome) {
+  clipeAtual = nome;
+  document.querySelectorAll('#barra button').forEach(x => x.setAttribute('aria-pressed', x.dataset.clipe === nome));
+}
+
+function escolher(b) {
+  escolhido = b;
+  const ficha = document.getElementById('ficha');
+  ficha.style.display = b ? 'block' : 'none';
+  if (!b) { const v = visao(); voar(v.alvo, v.de); return; }
+  ficha.querySelector('b').textContent = b.titulo;
+  ficha.querySelector('span').textContent = b.frase;
+  ficha.querySelector('small').textContent = `${b.tris.toLocaleString('pt-BR')} triângulos · 1 material · 11 ossos · Esc volta`;
+  const frente = new THREE.Vector3(Math.sin(b.raiz.rotation.y), 0, Math.cos(b.raiz.rotation.y));
+  const alvo = b.raiz.position.clone().add(new THREE.Vector3(0, .34, 0));
+  const atras = modo === 'fila' && bonecos.indexOf(b) >= 7;  // mais perto e por cima, sem a fila da frente no caminho
+  voar(alvo, alvo.clone().addScaledVector(frente, atras ? 1.55 : 2.1).add(new THREE.Vector3(atras ? .18 : .35, atras ? .36 : .35, 0)));
+}
+
+function arrumar(novo) {
+  modo = novo;
+  document.getElementById('m-fila').setAttribute('aria-pressed', modo === 'fila');
+  document.getElementById('m-mesa').setAttribute('aria-pressed', modo === 'mesa');
+  degrau.visible = modo === 'fila';
+  scene.getObjectByName('tampo-mesa').visible = modo === 'mesa';
+  bonecos.forEach((b, i) => {
+    const { pos, giro } = lugar(i);
+    b.raiz.position.copy(pos);
+    b.raiz.rotation.y = giro;
+  });
+  escolher(null);
+}
+
+for (const [id, rotulo] of CLIPES) {
+  const botao = document.createElement('button');
+  botao.textContent = rotulo;
+  botao.dataset.clipe = id;
+  botao.onclick = () => { marcarClipe(id); (escolhido ? [escolhido] : bonecos).forEach(b => tocar(b, id)); };
+  document.getElementById('barra').appendChild(botao);
+}
+marcarClipe('parado');
+
+async function montar() {
+  const [banco, mesa, ...elenco] = await Promise.all([carregar('banco'), carregar('mesa'), ...ELENCO.map(e => carregar(e[0]))]);
+  mesa.scene.name = 'tampo-mesa';
+  mesa.scene.position.y = ASSENTO;
+  sombrear(mesa.scene);
+  scene.add(mesa.scene);
+
+  elenco.forEach((gltf, i) => {
+    const [id, titulo, frase] = ELENCO[i];
+    const raiz = new THREE.Group();
+    const assento = banco.scene.clone(true);
+    raiz.add(gltf.scene, assento);
+    sombrear(raiz);
+    scene.add(raiz);
+    raiz.updateMatrixWorld(true);
+
+    // o leque acompanha o osso 'cartas' (mão esquerda), mas fica sempre de frente
+    let cartas = null;
+    const osso = gltf.scene.getObjectByName('cartas');
+    if (osso) {
+      const obj = leque();
+      raiz.add(obj);
+      const mao = raiz.worldToLocal(osso.getWorldPosition(new THREE.Vector3()));
+      cartas = { obj, osso, folga: new THREE.Vector3(0, .205, .305).sub(mao) };
+      obj.position.copy(mao).add(cartas.folga);
+    }
+
+    const mixer = new THREE.AnimationMixer(gltf.scene);
+    const acoes = Object.fromEntries(gltf.animations.map(c => [c.name, mixer.clipAction(c)]));
+    let tris = 0;
+    gltf.scene.traverse(o => { if (o.isMesh) tris += o.geometry.index.count / 3; });
+    const b = { id, titulo, frase, raiz, mixer, acoes, tris, cartas, acao: null };
+    raiz.traverse(o => o.userData.boneco = b);
+    tocar(b, 'parado');
+    mixer.update(i * .37);
+    bonecos.push(b);
+  });
+
+  arrumar('fila');
+  const v = visao();
+  camera.position.copy(v.de);
+  controls.target.copy(v.alvo);
+  voo = null;
+  document.getElementById('aviso').remove();
+  window.mesaPronta = { bonecos, escolher, arrumar, tocar, marcarClipe, quadro, camera };
+}
+
+montar().catch(erro => {
+  console.error(erro);
+  document.getElementById('aviso').textContent =
+    'Não consegui carregar os bonecos. Abra pelo servidor: rode servir.ps1 e acesse http://localhost:8766/';
+});
+
+document.getElementById('m-fila').onclick = () => arrumar('fila');
+document.getElementById('m-mesa').onclick = () => arrumar('mesa');
+addEventListener('keydown', e => { if (e.key === 'Escape') escolher(null); });
+
+const raio = new THREE.Raycaster(), ponto = new THREE.Vector2();
+let toque = null;
+renderer.domElement.addEventListener('pointerdown', e => toque = [e.clientX, e.clientY]);
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!toque || Math.hypot(e.clientX - toque[0], e.clientY - toque[1]) > 5) return;
+  ponto.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  raio.setFromCamera(ponto, camera);
+  const alvo = raio.intersectObjects(bonecos.map(b => b.raiz), true)[0];
+  if (alvo) {
+    const b = alvo.object.userData.boneco;
+    escolher(b);
+    tocar(b, clipeAtual === 'parado' ? 'rindo' : clipeAtual);
+    if (clipeAtual === 'parado') setTimeout(() => clipeAtual === 'parado' && tocar(b, 'parado'), 1800);
+  }
+});
+
+addEventListener('resize', () => {
+  const [l, a] = tela();
+  camera.aspect = l / a;
+  camera.updateProjectionMatrix();
+  renderer.setSize(l, a);
+  if (bonecos.length && !escolhido) {
+    const v = visao();
+    camera.position.copy(v.de);
+    controls.target.copy(v.alvo);
+  }
+});
+
+const relogio = new THREE.Clock();
+function quadro(dt) {
+  bonecos.forEach(b => {
+    b.mixer.update(dt);
+    if (!b.cartas) return;
+    b.raiz.updateMatrixWorld(true);
+    const { obj, osso, folga } = b.cartas;
+    obj.position.copy(b.raiz.worldToLocal(osso.getWorldPosition(obj.position))).add(folga);
+  });
+  if (voo) {
+    voo.t = Math.min(1, voo.t + dt / .7);
+    const k = voo.t * voo.t * (3 - 2 * voo.t);
+    controls.target.lerpVectors(voo.a0, voo.a1, k);
+    camera.position.lerpVectors(voo.p0, voo.p1, k);
+    if (voo.t === 1) voo = null;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+}
+renderer.setAnimationLoop(() => quadro(Math.min(relogio.getDelta(), .05)));
+</script>
+</body>
+</html>

@@ -2,7 +2,7 @@ shader_type spatial;
 // Um lado de uma carta. tipo 0: verso, 1: papel com o texto da textura, 2: papel com riscos.
 #include "res://sombreadores/luz.gdshaderinc"
 uniform int tipo = 0;
-uniform vec3 cor : source_color = vec3(0.86, 0.20, 0.12);
+uniform vec3 cor : source_color = vec3(0.745, 0.413, 0.045);
 uniform sampler2D face : source_color, filter_linear_mipmap_anisotropic;
 uniform vec4 recorte = vec4(0.0, 0.0, 1.0, 1.0);
 uniform float brilho = 0.0;
@@ -18,15 +18,12 @@ void vertex() {
 void fragment() {
 	vec3 c = cor;
 	if (tipo == 0) {
-		// Margarida no meio, moldura de papel em volta.
+		// O verso do pacote Mamulengo: preto, borda de osso e um anel, da cor do baralho.
 		vec2 p = (UV - 0.5) * vec2(1.0, 1.4);
-		float a = atan(p.y, p.x), r = length(p);
-		float flor = 0.24 * (0.62 + 0.38 * abs(cos(a * 4.0)));
-		float aa = fwidth(r) + 0.004;
-		c = mix(vec3(0.95), c, smoothstep(flor - aa, flor + aa, r));
-		c = mix(vec3(0.95, 0.58, 0.05), c, smoothstep(0.075 - aa, 0.075 + aa, r));
+		float r = abs(length(p) - 0.19), aa = fwidth(p.x) + 0.004;
+		c = mix(cor, vec3(0.0086, 0.0070, 0.0116), smoothstep(0.024 - aa, 0.024 + aa, r));
 		vec2 m = abs(p) - vec2(0.43, 0.63);
-		c = mix(c, vec3(0.95), smoothstep(-aa, aa, max(m.x, m.y)));
+		c = mix(c, vec3(0.814, 0.761, 0.624), smoothstep(-aa, aa, max(m.x, m.y)));
 	} else if (tipo == 1) {
 		c = texture(face, recorte.xy + UV * recorte.zw).rgb;
 	} else {
