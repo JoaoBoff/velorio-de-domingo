@@ -67,13 +67,18 @@ export const normalizarPergunta = (t) => t.replace(/_{2,}/g, '____');
 export const lacunas = (t) => Math.min(3, Math.max(1, (t.match(/____/g) || []).length));
 
 export class Sala {
-  constructor(codigo, baralho, fama = new Fama()) {
+  constructor(codigo, baralhos, fama = new Fama()) {
     this.codigo = codigo;
-    this.base = baralho;
+    // As cartas de quem está na sala entram em qualquer opção.
+    this.opcoes = [
+      ...baralhos,
+      { id: 'todos', nome: 'Tudo junto', texto: 'Todos os baralhos do jogo misturados.', perguntas: baralhos.flatMap((b) => b.perguntas), respostas: baralhos.flatMap((b) => b.respostas) },
+      { id: 'nossas', nome: 'Só as nossas', texto: 'Só as cartas que vocês escreveram.', perguntas: [], respostas: [] },
+    ];
     this.fama = fama;
     this.jogadores = [];
     this.dono = null;
-    this.config = { meta: 5, baralho: 'misturado' };
+    this.config = { meta: 5, baralho: this.opcoes[0].id };
     this.proximoId = 1;
     this.imagens = new Map(); // hash -> bytes do JPEG
     this.prazoImagens = 0;
@@ -202,7 +207,7 @@ export class Sala {
     if (id !== this.dono) falha('Só quem criou a sala muda isso.');
     if (this.fase !== 'lobby') falha('Dá pra mudar só antes de começar.');
     if ([3, 5, 7, 10].includes(meta)) this.config.meta = meta;
-    if (['misturado', 'nossas'].includes(baralho)) this.config.baralho = baralho;
+    if (this.opcoes.some((b) => b.id === baralho)) this.config.baralho = baralho;
   }
 
   iniciar(id) {
@@ -212,11 +217,11 @@ export class Sala {
     if (n < MIN_JOGADORES) falha(`Precisa de pelo menos ${MIN_JOGADORES} pessoas.`);
     const enviando = Date.now() < this.prazoImagens && this.online().find((j) => this.imagensQueFaltam(j).length);
     if (enviando) falha(`As imagens de ${enviando.nome} ainda estão chegando. Tenta de novo em alguns segundos.`);
-    const nossas = this.config.baralho === 'nossas';
-    const perguntas = [...new Set([...(nossas ? [] : this.base.perguntas), ...this.jogadores.flatMap((j) => j.perguntas)])];
+    const base = this.opcoes.find((b) => b.id === this.config.baralho);
+    const perguntas = [...new Set([...base.perguntas, ...this.jogadores.flatMap((j) => j.perguntas)])];
     // Imagem que não chegou a tempo: a carta entra só com o texto, ou fica de fora se não tiver texto.
     const respostas = semRepetir([
-      ...(nossas ? [] : this.base.respostas.map((texto) => ({ texto }))),
+      ...base.respostas.map((texto) => ({ texto })),
       ...this.jogadores.flatMap((j) => j.respostas).map((c) => (this.imagens.has(c.imagem) ? c : { texto: c.texto })).filter((c) => c.texto || c.imagem),
     ]);
     const minimo = n * (MAO + 3);
@@ -462,6 +467,7 @@ export class Sala {
       t: 'estado', codigo: this.codigo, fase: this.fase, rodada: this.rodada,
       eu: id, dono: this.dono, juiz: this.juiz, config: this.config,
       minimo: MIN_JOGADORES,
+      baralhos: this.opcoes.map(({ id, nome, texto }) => ({ id, nome, texto })),
       nossas: { perguntas: soma('perguntas'), respostas: soma('respostas') },
       jogadores: this.jogadores.map((j) => ({ id: j.id, nome: j.nome, pontos: j.pontos, online: j.online, jogou: this.jogadas.has(j.id), pronto: this.pronto(j), ganhou: this.ganhos.get(j.id) ?? 0 })),
       roleta: REGRAS, regra: this.regra,

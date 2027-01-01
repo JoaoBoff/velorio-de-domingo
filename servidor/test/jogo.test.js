@@ -8,11 +8,12 @@ import { WebSocket } from 'ws';
 import { Sala, REGRAS, MAO } from '../jogo.js';
 import { criarServidor } from '../server.js';
 import { Fama } from '../fama.js';
+import { BARALHOS } from '../baralhos.js';
 
-const baralho = JSON.parse(fs.readFileSync(new URL('../baralho.json', import.meta.url)));
+const baralho = BARALHOS[0]; // o que a sala usa se ninguém mexer
 // Sem regra informada, as rodadas são normais: a roleta tem os testes dela.
 const montar = (n, regra = null) => {
-  const s = new Sala('TEST', baralho);
+  const s = new Sala('TEST', BARALHOS);
   s.sortearRegra = () => regra;
   for (let i = 0; i < n; i++) s.entrar('J' + i);
   return s;
@@ -27,12 +28,32 @@ const contar = (s) => {
   return ids.length;
 };
 
-test('baralho: sem repetidas e dentro do limite', () => {
-  for (const l of [baralho.perguntas, baralho.respostas]) {
-    assert.equal(new Set(l).size, l.length);
-    assert.ok(l.every((t) => t.length <= 140));
+test('baralhos: sem repetidas, dentro do limite e com cartas para a mesa cheia', () => {
+  for (const campo of ['perguntas', 'respostas']) {
+    const todas = BARALHOS.flatMap((b) => b[campo]);
+    assert.equal(new Set(todas).size, todas.length);
+    assert.ok(todas.every((t) => t === t.trim() && t && t.length <= 140));
   }
-  assert.ok(baralho.respostas.length >= 100);
+  for (const b of BARALHOS) {
+    assert.ok(b.nome && b.texto);
+    assert.ok(b.perguntas.length >= 40 && b.respostas.length >= 100, b.id);
+    assert.ok(b.perguntas.every((p) => (p.match(/_+/g) ?? []).every((l) => l === '____')), b.id);
+  }
+});
+
+test('a sala joga só com o baralho escolhido, mais as cartas de quem está nela', () => {
+  for (const b of [...BARALHOS, { id: 'todos', perguntas: BARALHOS.flatMap((x) => x.perguntas), respostas: BARALHOS.flatMap((x) => x.respostas) }]) {
+    const s = montar(10);
+    s.definirCartas(2, ['Minha pergunta'], ['Minha resposta']);
+    s.configurar(1, { baralho: b.id });
+    s.configurar(1, { baralho: 'inventado' });
+    assert.throws(() => s.configurar(2, { baralho: 'velorio' }), /Só quem criou/);
+    assert.equal(s.estadoPara(2).config.baralho, b.id);
+    s.iniciar(1);
+    assert.deepEqual(new Set(s.todasPerguntas), new Set([...b.perguntas, 'Minha pergunta']));
+    const textos = [...s.monte, ...s.jogadores.flatMap((j) => j.mao)].map((c) => c.texto);
+    assert.deepEqual(new Set(textos), new Set([...b.respostas, 'Minha resposta']));
+  }
 });
 
 test('partidas completas de 3 a 10 pessoas, sem perder nem duplicar carta', () => {

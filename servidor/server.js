@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Sala, ErroDeJogo } from './jogo.js';
 import { Fama } from './fama.js';
+import { BARALHOS } from './baralhos.js';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
-const baralho = JSON.parse(fs.readFileSync(path.join(AQUI, 'baralho.json'), 'utf8'));
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml' };
 const LETRAS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const MAX_SALAS = 300;
@@ -127,7 +127,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     if (salas.size >= MAX_SALAS) throw new ErroDeJogo('O servidor está lotado. Tenta daqui a pouco.');
     let codigo;
     do codigo = Array.from({ length: 4 }, () => LETRAS[randomInt(LETRAS.length)]).join(''); while (salas.has(codigo));
-    const sala = new Sala(codigo, baralho, fama);
+    const sala = new Sala(codigo, BARALHOS, fama);
     sala.conexoes = new Map();
     if (tempoJogada !== undefined) sala.tempoJogada = tempoJogada;
     if (tempoRoleta !== undefined) sala.tempoRoleta = tempoRoleta;

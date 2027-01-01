@@ -979,9 +979,12 @@ func _tela_lobby(m: Control) -> void:
 
 	var b: VBoxContainer = fb[1]
 	b.add_child(_botao("Minhas cartas (%d)" % _total_minhas(), _abrir_editor, false))
-	b.add_child(_texto("Cartas de vocês no baralho. Perguntas: %d. Respostas: %d." % [estado.nossas.perguntas, estado.nossas.respostas], 15, APAGADO))
+	b.add_child(_texto("Cartas de vocês, que entram em qualquer baralho. Perguntas: %d. Respostas: %d." % [estado.nossas.perguntas, estado.nossas.respostas], 15, APAGADO))
 	b.add_child(_opcoes("Pontos para vencer", [[3, "3"], [5, "5"], [7, "7"], [10, "10"]], int(estado.config.meta), "meta", dono))
-	b.add_child(_opcoes("Baralho", [["misturado", "Do jogo + nossas"], ["nossas", "Só as nossas"]], estado.config.baralho, "baralho", dono))
+	b.add_child(_opcoes("Baralho", estado.baralhos.map(func(x: Dictionary) -> Array: return [x.id, x.nome]), estado.config.baralho, "baralho", dono, 3 if retrato else 2))
+	for x: Dictionary in estado.baralhos:
+		if x.id == estado.config.baralho:
+			b.add_child(_texto(x.texto, 16))
 	var falta: int = int(estado.minimo) - estado.jogadores.filter(func(j: Dictionary) -> bool: return j.online).size()
 	var l := _linha()
 	l.add_child(_botao("Sair", _sair, false))
@@ -997,10 +1000,13 @@ func _tela_lobby(m: Control) -> void:
 	_por_etiquetas()
 
 
-func _opcoes(titulo: String, itens: Array, atual: Variant, chave: String, ativo: bool) -> Control:
+func _opcoes(titulo: String, itens: Array, atual: Variant, chave: String, ativo: bool, colunas := 0) -> Control:
 	var v := _coluna(4)
 	v.add_child(_texto(titulo, 15, APAGADO))
-	var l := _linha(8)
+	var l := GridContainer.new()
+	l.columns = colunas if colunas > 0 else itens.size()
+	l.add_theme_constant_override("h_separation", 8)
+	l.add_theme_constant_override("v_separation", 8)
 	for i in itens:
 		var escolhido: bool = i[0] == atual
 		var b := _botao(i[1], func() -> void: rede.enviar({"t": "config", chave: i[0]}), escolhido, ativo or escolhido)
