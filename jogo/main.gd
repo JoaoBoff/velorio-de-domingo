@@ -15,6 +15,8 @@ const NIVEIS := [
 	["Épica", Color("a55fd6"), PAPEL, Color("e6c6fa")],
 	["Lendária", Color("ffb52e"), Color("2e1503"), Color("ffe2a0")],
 ]
+## Cor das costas da carta em cada baralho. Os outros usam a brasa.
+const VERSOS := {"firma": Color("2c5c8f"), "boteco": Color("2e7a4f"), "apocalipse": Color("6b3d94")}
 const ESPECIAL := preload("res://sombreadores/carta_especial.gdshader")
 const ARQUIVO := "user://cartas.json"
 const PASTA_IMAGENS := "user://imagens/"
@@ -29,7 +31,7 @@ var tela := "inicio"
 var estado := {}
 var selecao: Array[int] = []
 ## Perguntas são textos. Respostas são {"texto", "imagem"}, onde imagem é o hash do arquivo ou "".
-var minhas := {"nome": "", "perguntas": [], "respostas": []}
+var minhas := {"nome": "", "perguntas": [], "respostas": [], "figura": -1.0}
 var aba := "respostas"
 var rascunho := {"respostas": "", "perguntas": ""}
 var rascunho_imagem := ""
@@ -210,6 +212,10 @@ func _ao_receber(m: Dictionary) -> void:
 		"estado":
 			var antes: Dictionary = estado
 			estado = m
+			for j in m.jogadores:
+				if j.id == m.eu and j.figura != minhas.figura:
+					minhas.figura = j.figura
+					_salvar()
 			_prazo = Time.get_ticks_msec() + int(m.resta)
 			_tempo_acabou = int(m.resta) <= 0
 			if antes.get("rodada") != m.rodada or antes.get("fase") != m.fase:
@@ -559,9 +565,12 @@ func _face(dados: Dictionary, pergunta: bool, tam: Vector2, animada := true) -> 
 		v.add_child(_imagem(id))
 	elif nivel == 0:
 		# A mesma margarida do verso, pequena, assina o canto da carta.
-		p.draw.connect(func() -> void: _margarida(p, Vector2(p.size.x * 0.14, p.size.y - p.size.x * 0.14), p.size.x * 0.036, PAPEL if pergunta else BRASA, CERVEJA))
+		var baralho := _assinatura()
+		p.draw.connect(func() -> void:
+			_margarida(p, Vector2(p.size.x * 0.13, p.size.y - p.size.x * 0.12), p.size.x * 0.032, PAPEL if pergunta else BRASA, CERVEJA)
+			p.draw_string(FONTE_TITULO, Vector2(p.size.x * 0.21, p.size.y - p.size.x * 0.092), baralho, HORIZONTAL_ALIGNMENT_LEFT, -1, int(p.size.x * 0.085), Color(PAPEL if pergunta else TINTA, 0.55)))
 	if t != "":
-		var letra := _tamanho_da_letra(t, tam.x * (1.0 if nivel == 0 else 0.93), id != "")
+		var letra := _tamanho_da_letra(t, tam * (1.0 if nivel == 0 else 0.92), id != "")
 		var l := _texto(t, letra, PAPEL if pergunta else NIVEIS[nivel][2])
 		l.add_theme_font_override("font", FONTE_CARTA)
 		l.add_theme_constant_override("line_spacing", -int(letra * 0.16))
@@ -610,21 +619,30 @@ func _por_nome_do_nivel(v: VBoxContainer, nivel: int, largura: float, pergunta: 
 	v.add_child(nome)
 
 
-func _tamanho_da_letra(t: String, largura: float, com_imagem: bool) -> int:
-	var tam := 23.0
-	if t.length() > 95:
-		tam = 16.0
-	elif t.length() > 55:
-		tam = 18.0
-	elif t.length() > 28:
-		tam = 20.5
-	if com_imagem:
-		tam *= 0.8
-	# A palavra mais comprida precisa caber numa linha.
-	var maior := 1
-	for w in t.split(" "):
-		maior = maxi(maior, w.length())
-	return int(minf(tam * largura / 150.0, largura * 0.83 / (maior * 0.54)))
+## A maior letra em que o texto ainda cabe na carta.
+func _tamanho_da_letra(t: String, tam: Vector2, com_imagem: bool) -> int:
+	var largura := tam.x * 0.82
+	var altura := tam.y * (0.30 if com_imagem else 0.72)
+	var maior := ""
+	# A linha também quebra depois do hífen.
+	for w in t.replace("-", "- ").split(" "):
+		if w.length() > maior.length():
+			maior = w
+	var letra := int(tam.x * (0.13 if com_imagem else 0.178))
+	while letra > 9:
+		var caixa := FONTE_CARTA.get_multiline_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, largura, letra)
+		if caixa.y * 0.86 <= altura and FONTE_CARTA.get_string_size(maior, HORIZONTAL_ALIGNMENT_LEFT, -1, letra).x <= largura * 0.97:
+			break
+		letra -= 1
+	return letra
+
+
+## O nome do baralho, que assina as cartas.
+func _assinatura() -> String:
+	for x in estado.get("baralhos", []):
+		if x.id == estado.config.baralho:
+			return x.nome
+	return ""
 
 
 func _margarida(p: Control, c: Vector2, r: float, petala: Color, miolo: Color) -> void:
@@ -841,6 +859,7 @@ func _desenhar() -> void:
 func _por_cena() -> void:
 	var sala := tela == "sala" and not estado.is_empty()
 	if sala:
+		mesa.vestir_cartas(VERSOS.get(estado.config.baralho, BRASA))
 		mesa.mostrar(estado)
 	elif estado.is_empty():
 		mesa.enfeitar()
@@ -855,7 +874,9 @@ func _por_cena() -> void:
 ## Plaquinhas com nome e pontos em cima de cada boneco.
 func _por_etiquetas() -> void:
 	for j in estado.jogadores:
-		if int(j.id) != int(estado.eu):
+		# No celular a sala tem pouco espaço: só o próprio boneco leva plaquinha.
+		var eu := int(j.id) == int(estado.eu)
+		if (eu or not retrato) if estado.fase == "lobby" else not eu:
 			var p := _etiqueta(j)
 			p.set_meta("id", int(j.id))
 			p.position = Vector2(-999, -999)
@@ -880,6 +901,8 @@ func _etiqueta(j: Dictionary) -> Control:
 	var nota := ""
 	if not j.online:
 		nota = "caiu"
+	elif lobby and (j.id == estado.eu or estado.jogadores.size() <= (3 if retrato else 4)):
+		nota = Figuras.TODAS[int(j.figura)].nome
 	elif juiz:
 		nota = "juiz"
 	if j.online and not lobby and j.pronto and (not juiz or estado.fase == "passando") and estado.fase in ["passando", "jogando", "votando"]:
@@ -973,7 +996,7 @@ func _entrar(tipo: String) -> void:
 	if tipo == "entrar" and codigo_digitado.strip_edges().length() != 4:
 		_avisar("O código tem 4 letras.")
 		return
-	rede.enviar({"t": tipo, "nome": minhas.nome, "codigo": codigo_digitado})
+	rede.enviar({"t": tipo, "nome": minhas.nome, "codigo": codigo_digitado, "figura": int(minhas.figura)})
 	if not conectado:
 		_avisar("Conectando ao servidor...")
 
@@ -1015,26 +1038,29 @@ func _tela_lobby(m: Control) -> void:
 	a.add_child(_texto("Na mesa (%d): %s" % [estado.jogadores.size(), ", ".join(estado.jogadores.map(func(j: Dictionary) -> String:
 		return j.nome + (" (caiu)" if not j.online else (" (criou a sala)" if j.id == estado.dono else (" (robô)" if j.robo else "")))))], 16))
 	var b: VBoxContainer = fb[1]
+	var mesa_de_bonecos := _linha(8)
+	mesa_de_bonecos.add_child(_botao("Trocar boneco", func() -> void: rede.enviar({"t": "figura"}), false))
 	if dono:
-		var robos := _linha(8)
-		robos.add_child(_botao("Pôr robô", func() -> void: rede.enviar({"t": "robo"}), false, estado.jogadores.size() < 10))
+		mesa_de_bonecos.add_child(_botao("Pôr robô", func() -> void: rede.enviar({"t": "robo"}), false, estado.jogadores.size() < 10))
 		if estado.jogadores.any(func(j: Dictionary) -> bool: return j.robo):
-			robos.add_child(_botao("Tirar", func() -> void: rede.enviar({"t": "robo", "tirar": true}), false))
-		for x in robos.get_children():
-			x.size_flags_horizontal = SIZE_EXPAND_FILL
-		(b if retrato else a).add_child(robos)
+			mesa_de_bonecos.add_child(_botao("Tirar", func() -> void: rede.enviar({"t": "robo", "tirar": true}), false))
+	for x in mesa_de_bonecos.get_children():
+		_apertar(x)
+	if retrato:
+		b.add_child(mesa_de_bonecos)
+	else:
+		# No PC o "Trocar boneco" fica numa linha só dele.
+		var troca: Button = mesa_de_bonecos.get_child(0)
+		mesa_de_bonecos.remove_child(troca)
+		a.add_child(troca)
+		a.add_child(mesa_de_bonecos)
 	var ajustes := _botao("Ajustes", func() -> void:
 		tela = "ajustes"
 		_redesenhar(), false)
 	var cartas := _botao("Minhas cartas (%d)" % _total_minhas(), _abrir_editor, false)
 	var par := _linha(8)
 	for x in [cartas, ajustes]:
-		x.size_flags_horizontal = SIZE_EXPAND_FILL
-		if not retrato:
-			x.add_theme_font_size_override("font_size", 16)
-			for e in ["normal", "hover", "pressed"]:
-				x.get_theme_stylebox(e).content_margin_left = 8
-				x.get_theme_stylebox(e).content_margin_right = 8
+		_apertar(x)
 		par.add_child(x)
 	b.add_child(par)
 	b.add_child(_texto("Cartas de vocês, que entram em qualquer baralho. Perguntas: %d. Respostas: %d." % [estado.nossas.perguntas, estado.nossas.respostas], 15, APAGADO))
@@ -1056,6 +1082,15 @@ func _tela_lobby(m: Control) -> void:
 	l.add_child(comecar)
 	b.add_child(l)
 	_por_etiquetas()
+
+
+## Botão que divide a linha com outros.
+func _apertar(b: Button) -> void:
+	b.size_flags_horizontal = SIZE_EXPAND_FILL
+	b.add_theme_font_size_override("font_size", 16)
+	for e in ["normal", "hover", "pressed", "disabled"]:
+		b.get_theme_stylebox(e).content_margin_left = 8
+		b.get_theme_stylebox(e).content_margin_right = 8
 
 
 func _resumo_da_roleta() -> String:

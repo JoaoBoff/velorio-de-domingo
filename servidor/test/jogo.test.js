@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { WebSocket } from 'ws';
-import { Sala, REGRAS, MAO } from '../jogo.js';
+import { Sala, REGRAS, MAO, FIGURAS, MAX_JOGADORES } from '../jogo.js';
 import { criarServidor } from '../server.js';
 import { Fama } from '../fama.js';
 import { BARALHOS } from '../baralhos.js';
@@ -601,4 +601,21 @@ test('pela rede: uma pessoa e dois robôs jogam até o fim', { timeout: 20_000 }
   });
   ws.close();
   srv.encerrar();
+});
+
+test('bonecos: cada um com o seu, e a troca só vale antes de começar', () => {
+  const s = new Sala('TEST', BARALHOS);
+  s.entrar('Ana', 5);
+  s.entrar('Beto', 5);
+  s.entrar('Caio', 'inválida');
+  const figuras = () => s.jogadores.map((j) => j.figura);
+  assert.deepEqual(figuras().slice(0, 2), [5, 6]);
+  s.trocarFigura(1);
+  assert.ok(![5, 6].includes(figuras()[0]));
+  while (s.jogadores.length < MAX_JOGADORES) s.porRobo(1);
+  for (let i = 0; i < 2 * FIGURAS; i++) s.trocarFigura(1);
+  assert.equal(new Set(figuras()).size, MAX_JOGADORES);
+  assert.ok(figuras().every((f) => Number.isInteger(f) && f >= 0 && f < FIGURAS));
+  s.iniciar(1);
+  assert.throws(() => s.trocarFigura(1));
 });

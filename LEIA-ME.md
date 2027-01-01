@@ -5,9 +5,15 @@ Jogo de cartas de humor pesado para 3 a 10 pessoas, no navegador (PC e celular).
 - `jogo/`: cliente em Godot 4.8
 - `servidor/`: salas e regras em Node, e também entrega o jogo pronto (`servidor/public`)
 - `servidor/baralhos/`: baralhos que vêm com o jogo
-- `arte/gerar.py`: esculpe o boneco e as pessoas da plateia
+- `arte/gerar.py`: esculpe os bonecos, as peças deles (chapéu, bigode, óculos) e a plateia. `python3 arte/gerar.py bigode` refaz só uma peça
 
-No cliente, `mesa.gd` é a cena 3D (circo, plateia, bonecos, cartas na mesa), `main.gd` são as telas por cima dela e `recorte.gd` é o papel recortado dos botões e painéis. Para trocar o boneco, muda `jogo/modelos/corpo.obj` e `cabeca.obj`: ele olha para -Z, com os pés em y = 0.
+No cliente, `mesa.gd` é a cena 3D (circo, plateia, bonecos, cartas na mesa), `main.gd` são as telas por cima dela e `recorte.gd` é o papel recortado dos botões e painéis.
+
+## Bonecos
+
+São 12, três por baralho, na lista `TODAS` de `jogo/figuras.gd`: cores de pele e roupa, olhos, boca e peças de cada um. O corpo e a cabeça são os mesmos para todos, olham para -Z e têm os pés em y = 0. Cada pessoa escolhe o seu na sala, e dois jogadores nunca ficam com o mesmo.
+
+Para criar outro, acrescenta no fim de `TODAS` e aumenta `FIGURAS` em `servidor/jogo.js`. Peça nova se esculpe em `arte/gerar.py`.
 
 As cartas com nível são desenhadas por `sombreadores/carta_especial.gdshader` (borda, fundo e brilho), e `subida.gd` é a animação de quando uma carta vira épica ou lendária.
 

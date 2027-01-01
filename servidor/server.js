@@ -183,10 +183,10 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
       let sala, jogador;
       if (m.t === 'criar') {
         sala = novaSala();
-        try { jogador = sala.entrar(m.nome); } catch (e) { salas.delete(sala.codigo); throw e; }
+        try { jogador = sala.entrar(m.nome, m.figura); } catch (e) { salas.delete(sala.codigo); throw e; }
       } else {
         sala = salas.get(codigo);
-        jogador = m.t === 'voltar' ? sala?.voltar(m.token) : sala?.entrar(m.nome);
+        jogador = m.t === 'voltar' ? sala?.voltar(m.token) : sala?.entrar(m.nome, m.figura);
         if (!jogador) {
           if (m.t === 'voltar') return enviar(ws, { t: 'expirou' });
           throw new ErroDeJogo('Não achei essa sala. Confere o código.');
@@ -205,6 +205,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
         break;
       }
       case 'config': sala.configurar(id, m); break;
+      case 'figura': sala.trocarFigura(id); break;
       case 'robo': if (m.tirar) sala.tirarRobo(id); else sala.porRobo(id); break;
       case 'iniciar': sala.iniciar(id); break;
       case 'jogar': sala.jogar(id, m.ids); break;
