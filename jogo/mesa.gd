@@ -24,6 +24,9 @@ const FACE := Vector2(200, 280)
 ## A imagem do pacote passa do corpo da carta 10% para cada lado.
 const PASSA := Carta.IMAGEM / Carta.CORPO.size
 
+## Altura e lado de cada degrau do modelo, já na escala do jogo.
+const DEGRAUS := [Vector3(0, 0.6525, 0), Vector3(-0.927, 0.441, 0), Vector3(0.927, 0.279, 0)]
+
 ## Cria o Control de uma carta (dados, é_pergunta) para ela aparecer escrita na mesa.
 var fazer_face := Callable()
 var fonte_letreiro: Font
@@ -60,7 +63,7 @@ var _papel: ShaderMaterial
 var _atlas: SubViewport
 var _tempo := 0.0
 
-## id do jogador -> {no: Boneco, angulo, jogadas, olhar}
+## id do jogador -> {no: Boneco, angulo, jogadas, olhar, encara, fora}
 var _pessoas := {}
 var _minhas_jogadas: Array[Node3D] = []
 var _reveladas: Array = []
@@ -73,6 +76,19 @@ var _rodada := -1
 var _texto_pergunta := ""
 var _mostrou := ""
 var _fase := ""
+var roleta: RodaDaSorte
+var _rodando := false
+## Os três primeiros estão no pódio, no lugar da mesa.
+var _no_podio := false
+var _ordem_do_podio := []
+var _podio: Node3D
+var _mesa: Node3D
+## Quem ainda não jogou, e o tempo que a mesa tem para perder a paciência (em ms, no relógio do aparelho).
+var _lentos := []
+var _prazo := 0
+var _duracao := 1
+var _proxima_pancada := 0.0
+var _proxima_graca := 0.0
 
 
 func _ready() -> void:
@@ -147,10 +163,10 @@ func _montar_circo() -> void:
 	add_child(_letreiro)
 
 	# Boneco, banco e mesa dividem a mesma altura, como pede o pacote.
-	var mesa: Node3D = preload("res://bonecos/mesa.glb").instantiate()
-	mesa.scale = Vector3.ONE * Boneco.ESCALA
-	mesa.position.y = Boneco.ASSENTO * Boneco.ESCALA
-	add_child(mesa)
+	_mesa = preload("res://bonecos/mesa.glb").instantiate()
+	_mesa.scale = Vector3.ONE * Boneco.ESCALA
+	_mesa.position.y = Boneco.ASSENTO * Boneco.ESCALA
+	add_child(_mesa)
 
 	_velorio()
 
@@ -544,6 +560,8 @@ func ajustar(retrato: bool) -> void:
 			"sala": [Vector3(0, 2.9, 6.0), Vector3(0, 0.6, 0), 38.0, Vector2(0, -1.05)],
 			"jogo": [Vector3(0, 3.3, 4.7), Vector3(0, 0.6, 0), 36.0, Vector2(0, -0.20)],
 			"editor": [Vector3(0, 2.3, 0.5), Vector3(0, 0.55, 0.1), 38.0, Vector2.ZERO],
+			"roleta": [Vector3(0, 2.5, 3.1), Vector3(0, 2.75, -1.5), 32.0, Vector2(0, -0.25)],
+			"podio": [Vector3(0, 1.9, 7.4), Vector3(0, 0.95, -0.4), 27.0, Vector2(0, -0.55)],
 		}
 	else:
 		_vistas = {
@@ -551,11 +569,15 @@ func ajustar(retrato: bool) -> void:
 			"sala": [Vector3(0, 3.0, 8.4), Vector3(0, 0.95, 0), 36.0, Vector2(0.32, 0.12)],
 			"jogo": [Vector3(0, 3.1, 5.9), Vector3(0, 0.6, 0), 33.0, Vector2(-0.80, -0.40)],
 			"editor": [Vector3(0, 2.1, 0.35), Vector3(0, 0.55, 0.0), 40.0, Vector2.ZERO],
+			"roleta": [Vector3(0, 2.4, 3.9), Vector3(0, 2.75, -1.5), 32.0, Vector2(0, -0.05)],
+			"podio": [Vector3(0, 1.9, 7.4), Vector3(0, 0.95, -0.4), 32.0, Vector2(1.02, 0.50)],
 		}
 	_letreiro.visible = _vista == "inicio" or _vista == "sala" and not _retrato
 	for id in _pessoas:
 		var p: Dictionary = _pessoas[id]
 		p.no.transform = _assento(p.angulo)
+	if _no_podio:
+		_por_no_podio(_ordem_do_podio)
 	_funeral.position = Vector3(0, 0, -2.5)
 	_funeral.scale = Vector3.ONE * (1.0 if not retrato else 0.82)
 	_por_objetos()
@@ -577,13 +599,15 @@ func _por_objetos() -> void:
 
 
 func olhar(vista: String) -> void:
+	if vista == "jogo" and (_rodando or _no_podio):
+		vista = "roleta" if _rodando else "podio"
 	if vista == _vista:
 		return
 	_de = _agora() if _vista != "" else _vistas[vista]
 	_vista = vista
-	_objetos.visible = vista != "editor"
+	_objetos.visible = vista != "editor" and not _no_podio
 	for id in _pessoas:
-		_pessoas[id].no.visible = _objetos.visible
+		_pessoas[id].no.visible = vista != "editor" and not _pessoas[id].fora
 	_letreiro.visible = vista == "inicio" or vista == "sala" and not _retrato
 	_para = _vistas[vista]
 	_passo = 0.0
@@ -605,13 +629,13 @@ func _process(delta: float) -> void:
 	var v := _agora()
 	var balanco := Vector3(sin(_tempo * 0.21) * 0.035, sin(_tempo * 0.17) * 0.02, 0) * (0.0 if _vista == "editor" else 1.0)
 	# Quem ganha puxa o olhar: a câmera chega perto e o resto do circo escurece.
-	_holofote = move_toward(_holofote, 1.0 if _vencedor != null and _pessoas.has(_vencedor) else 0.0, delta / 0.7)
+	_holofote = move_toward(_holofote, 1.0 if _rodando or _vencedor != null and _pessoas.has(_vencedor) else 0.0, delta / 0.7)
 	var foco := smoothstep(0.0, 1.0, _holofote)
 	camera.look_at_from_position(v[0].lerp(_foco, 0.08 * foco) + balanco, v[1].lerp(_foco, 0.17 * foco))
 	camera.fov = v[2]
 	_sol.light_energy = lerpf(1.0, 0.45, foco) * 2.4 / PI
 	_canhao.light_energy = 3.2 * foco
-	_facho.visible = foco > 0.01
+	_facho.visible = foco > 0.01 and _vencedor != null
 	_facho.material_override.set_shader_parameter("forca", foco)
 	camera.h_offset = v[3].x
 	# No celular com a mesa cheia, a cena desce para as plaquinhas caberem.
@@ -621,6 +645,9 @@ func _process(delta: float) -> void:
 	_objetos.get_node("Vela/Fogo").scale = Vector3(1.0, 1.0 + 0.12 * sin(_tempo * 9.0) + 0.08 * sin(_tempo * 13.7), 1.0)
 	_festa = maxf(0.0, _festa - delta / 3.0)
 	_gente.set_shader_parameter("festa", smoothstep(0.0, 0.5, _festa))
+	_apressar()
+	if _no_podio:
+		_festejar()
 	_espiar()
 
 
@@ -628,6 +655,9 @@ func _process(delta: float) -> void:
 func _espiar() -> void:
 	for id in _pessoas:
 		var p: Dictionary = _pessoas[id]
+		if p.encara != Vector2.ZERO:
+			p.no.olhar = p.encara
+			continue
 		if p.olhar != Vector2.ZERO:
 			p.no.olhar = p.olhar
 			continue
@@ -635,6 +665,148 @@ func _espiar() -> void:
 		var t := _tempo + fase
 		var espia := smoothstep(0.55, 0.75, sin(t * 0.43) * sin(t * 0.27 + fase))
 		p.no.olhar = Vector2(sin(floorf(t * 0.4) * 12.9) * 0.55 * espia, lerpf(-0.14, 0.0, espia))
+
+
+## Quem está demorando vira assunto: primeiro a mesa encara, depois começa a bater.
+func _apressar() -> void:
+	var gasto := 1.0 - float(_prazo - Time.get_ticks_msec()) / _duracao
+	var encarar := not _lentos.is_empty() and not _rodando and gasto > 0.40
+	var impacientes := []
+	for id in _pessoas:
+		var p: Dictionary = _pessoas[id]
+		p.encara = Vector2.ZERO
+		if encarar and not _lentos.has(id):
+			impacientes.append(id)
+			# Cada um escolhe um atrasado e demora um pouco diferente para perder a paciência.
+			if gasto > 0.40 + (hash(id) % 10) * 0.02:
+				var v: Variant = _lentos[hash(id) % _lentos.size()]
+				p.encara = _direcao(p.no, _pessoas[v].no.position + Vector3(0, 1.1, 0) if _pessoas.has(v) else camera.global_position, 1.0)
+	if gasto < 0.62 or impacientes.is_empty() or gasto > 1.0:
+		_proxima_pancada = _tempo + 0.3
+	elif _tempo > _proxima_pancada:
+		_proxima_pancada = _tempo + lerpf(2.6, 1.1, smoothstep(0.62, 0.95, gasto))
+		_pessoas[impacientes.pick_random()].no.bater(_tremer)
+
+
+## Para onde virar a cabeça de um boneco para ele olhar um ponto.
+func _direcao(b: Boneco, alvo: Vector3, maximo := 0.8) -> Vector2:
+	var d := b.transform.affine_inverse() * alvo - Vector3(0, 1.1, 0)
+	return Vector2(clampf(atan2(-d.x, -d.z), -maximo, maximo), clampf(atan2(d.y, Vector2(d.x, d.z).length()), -0.25, 0.2))
+
+
+## As cartas pulam com a pancada.
+func _tremer() -> void:
+	var t := create_tween()
+	t.tween_property(_objetos, "position:y", 0.022, 0.05).set_ease(Tween.EASE_OUT)
+	t.tween_property(_objetos, "position:y", 0.0, 0.10).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+
+
+# --- Roleta -----------------------------------------------------------------
+
+## Baixa a roleta com antecedência, para ela não faltar na primeira rodada.
+func preparar_roleta() -> void:
+	if not roleta:
+		roleta = RodaDaSorte.new()
+		roleta.position = Vector3(0, 6.2, -1.5)
+		add_child(roleta)
+
+
+func descer_roleta(regras: Array) -> void:
+	preparar_roleta()
+	_premiar(null)
+	_rodando = true
+	roleta.parar(-1, 0.0)
+	roleta.pintar(regras)
+	roleta.visible = true
+	roleta.position.y = 6.2
+	create_tween().tween_property(roleta, "position:y", 2.75, 0.9).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_foco = Vector3(0, 2.75, -1.5)
+	_canhao.look_at_from_position(Vector3(0.5, 4.6, 2.6), _foco)
+
+
+func subir_roleta() -> void:
+	_rodando = false
+	var t := create_tween()
+	t.tween_property(roleta, "position:y", 6.2, 0.7).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+	t.tween_callback(func() -> void: roleta.visible = _rodando)
+	if _vista == "roleta":
+		olhar("jogo")
+
+
+# --- Pódio ------------------------------------------------------------------
+
+
+
+func preparar_podio() -> void:
+	if _podio:
+		return
+	_podio = Node3D.new()
+	_podio.scale = Vector3.ONE * Boneco.ESCALA
+	_podio.position.z = -0.5
+	_podio.visible = false
+	add_child(_podio)
+	var cena: PackedScene = await Figuras.peca("podio", self)
+	if cena:
+		_podio.add_child(cena.instantiate())
+
+
+## Troca a mesa pelo pódio, ou de volta. Quem fica em cada degrau sai do próximo mostrar().
+func podio(ligado: bool) -> void:
+	if ligado == _no_podio:
+		return
+	_no_podio = ligado
+	_ordem_do_podio = []
+	preparar_podio()
+	_podio.visible = ligado
+	_mesa.visible = not ligado
+	_objetos.visible = not ligado
+	_premiar(null)
+	_holofote = 0.0
+	_lentos = []
+	_proxima_graca = 0.0
+	# Os lugares mudaram: na volta, todo mundo senta de novo.
+	for id in _pessoas:
+		_pessoas[id].angulo = -9.0
+		_pessoas[id].fora = false
+		_pessoas[id].no.visible = true
+
+
+func _por_no_podio(ordem: Array) -> void:
+	for i in ordem.size():
+		if not _pessoas.has(ordem[i]):
+			continue
+		var p: Dictionary = _pessoas[ordem[i]]
+		p.olhar = Vector2(0, 0.02)
+		p.no.segurar(0)
+		var onde: Vector3
+		if i < 3:
+			onde = DEGRAUS[i] + Vector3(0, 0, -0.5)
+		else:
+			# O resto assiste dos lados, em filas desencontradas.
+			var k := (i - 3) / 2
+			onde = Vector3((1.0 if i % 2 == 0 else -1.0) * (1.72 if k % 2 == 0 else 2.25), 0, 0.55 - 0.62 * k)
+		# No celular só cabem os três primeiros.
+		p.fora = _retrato and i >= 3
+		p.no.visible = not p.fora
+		var para := Vector3(-onde.x * (0.10 if i < 3 else 0.45), 0, 4.0).normalized()
+		p.no.transform = Transform3D(Basis.looking_at(para), onde)
+
+
+## No pódio ninguém para quieto.
+func _festejar() -> void:
+	if _tempo < _proxima_graca or _ordem_do_podio.is_empty():
+		return
+	_proxima_graca = _tempo + 3.2
+	_festa = maxf(_festa, 1.2)
+	for i in _ordem_do_podio.size():
+		if _pessoas.has(_ordem_do_podio[i]):
+			var b: Boneco = _pessoas[_ordem_do_podio[i]].no
+			if i == 0:
+				b.tocar("venceu")
+				_petalas.position = b.topo() + Vector3(0, 0.3, 0)
+			elif randf() < 0.55:
+				b.tocar(["rindo", "rindo", "perdeu"].pick_random())
+	_petalas.restart()
 
 
 # --- Pessoas --------------------------------------------------------------
@@ -655,7 +827,7 @@ func _nova_pessoa(_id: Variant, angulo: float, figura: int) -> Dictionary:
 	b.transform = _assento(angulo)
 	b.visible = _objetos.visible
 	add_child(b)
-	return {"no": b, "angulo": angulo, "jogadas": [], "olhar": Vector2.ZERO}
+	return {"no": b, "angulo": angulo, "jogadas": [], "olhar": Vector2.ZERO, "encara": Vector2.ZERO, "fora": false}
 
 
 ## figuras: id -> número do boneco. Quem troca de boneco levanta e senta outro no lugar.
@@ -670,9 +842,14 @@ func _sentar(lista: Array, figuras: Dictionary) -> void:
 		var a := deg_to_rad(lerpf(58.0, 302.0, (i + 0.5) / lista.size()))
 		if not _pessoas.has(lista[i]):
 			_pessoas[lista[i]] = _nova_pessoa(lista[i], a, figuras[lista[i]])
-		elif not is_equal_approx(_pessoas[lista[i]].angulo, a):
+		elif not _no_podio and not is_equal_approx(_pessoas[lista[i]].angulo, a):
 			_pessoas[lista[i]].angulo = a
 			create_tween().tween_property(_pessoas[lista[i]].no, "transform", _assento(a), 0.6).set_trans(Tween.TRANS_SINE)
+
+
+## Quem não coube no pódio do celular.
+func de_fora(id: Variant) -> bool:
+	return _pessoas.has(id) and _pessoas[id].fora
 
 
 ## Ponto na tela logo acima da cabeça de alguém.
@@ -693,15 +870,39 @@ func enfeitar() -> void:
 		_pessoas[id].no.segurar(MAO)
 
 
-func mostrar(e: Dictionary) -> void:
+## prazo: quando acaba o tempo da jogada, em ms no relógio deste aparelho.
+func mostrar(e: Dictionary, prazo := 0) -> void:
 	var ids: Array = e.jogadores.map(func(j: Dictionary) -> int: return int(j.id))
 	var eu := ids.find(int(e.eu))
 	var figuras := {}
 	for j in e.jogadores:
 		figuras[int(j.id)] = int(j.figura)
-	# Na sala a pessoa se vê, para escolher o boneco. Na partida, ela é a câmera.
-	_sentar(ids.slice(eu + 1) + ids.slice(0, eu) if e.fase != "lobby" else ids, figuras)
+	# Na sala e no pódio a pessoa se vê. Na partida, ela é a câmera.
+	_sentar(ids.slice(eu + 1) + ids.slice(0, eu) if e.fase != "lobby" and not _no_podio else ids, figuras)
+	if _no_podio:
+		var ordem := ids.duplicate()
+		var pontos := {}
+		for j in e.jogadores:
+			pontos[int(j.id)] = int(j.pontos)
+		ordem.sort_custom(func(a: int, b: int) -> bool: return pontos[a] > pontos[b] or pontos[a] == pontos[b] and ids.find(a) < ids.find(b))
+		if ordem != _ordem_do_podio:
+			_ordem_do_podio = ordem
+			_por_no_podio(ordem)
+			_premiar(ordem[0])
+		return
+	_prazo = prazo
+	_duracao = maxi(1, int(e.duracao))
+	_lentos = []
+	if e.fase in ["passando", "jogando", "votando"]:
+		for j in e.jogadores:
+			if j.online and not j.pronto and not (e.fase == "jogando" and e.juiz != null and j.id == e.juiz):
+				_lentos.append(int(j.id))
+	elif e.fase == "julgando" and e.juiz != null:
+		_lentos.append(int(e.juiz))
+	if e.fase == "resultado":
+		preparar_podio()
 	if e.fase == "lobby":
+		preparar_roleta()
 		_limpar_rodada()
 		_rodada = -1
 		for id in _pessoas:
@@ -713,7 +914,7 @@ func mostrar(e: Dictionary) -> void:
 		_rodada = int(e.rodada)
 		_texto_pergunta = e.pergunta
 		_limpar_rodada()
-		_virar_pergunta({"texto": e.pergunta, "nivel": int(e.nivelPergunta)})
+		_virar_pergunta({"texto": e.pergunta})
 		if e.regra == "maos":
 			_passar(5)
 	if _fase == "passando" and e.fase == "jogando":
@@ -793,7 +994,8 @@ func _virar_pergunta(dados: Dictionary) -> void:
 func _voar(c: Node3D, onde: Vector3, giro: Vector3, espera: float, tempo: float) -> void:
 	var de := c.position
 	var girava := c.rotation
-	var t := create_tween()
+	# O voo é da carta: se ela for recolhida no meio, ele acaba junto.
+	var t := c.create_tween()
 	t.tween_interval(espera)
 	t.tween_method(func(x: float) -> void:
 		c.position = de.lerp(onde, x) + Vector3(0, sin(x * PI) * 0.16, 0)
@@ -900,8 +1102,14 @@ func _olhares(e: Dictionary) -> void:
 		if acabou and vencedores.has(id):
 			p.olhar = Vector2(0, 0.12)
 			continue
-		var d: Vector3 = p.no.global_transform.affine_inverse() * alvo - Vector3(0, 1.1, 0)
-		p.olhar = Vector2(clampf(atan2(-d.x, -d.z), -0.8, 0.8), clampf(atan2(d.y, Vector2(d.x, d.z).length()), -0.25, 0.2))
+		p.olhar = _direcao(p.no, alvo)
+	# Quando as respostas viram, uns não se aguentam.
+	if e.fase in ["julgando", "votando"] and _mostrou != "ri%d" % int(e.rodada):
+		_mostrou = "ri%d" % int(e.rodada)
+		for id in _pessoas:
+			var sorte := hash([id, int(e.rodada), "ri"]) % 5
+			if sorte < 2 and (e.juiz == null or id != int(e.juiz)):
+				get_tree().create_timer(0.9 + sorte * 0.7).timeout.connect(_rir.bind(id, int(e.rodada)))
 	var marca := "%s%d" % [e.fase, int(e.rodada)]
 	if not acabou or _mostrou == marca:
 		return
@@ -913,7 +1121,10 @@ func _olhares(e: Dictionary) -> void:
 		if vencedores.has(id):
 			_pessoas[id].no.tocar("venceu")
 		elif not vencedores.is_empty():
-			_pessoas[id].no.tocar("rindo" if hash([id, int(e.rodada)]) % 2 else "perdeu")
+			match hash([id, int(e.rodada)]) % 3:
+				0: _pessoas[id].no.tocar("rindo")
+				1: _pessoas[id].no.tocar("perdeu")
+				2: _pessoas[id].no.bater(_tremer)
 	for v in vencedores:
 		var onde := Vector3(0, 1.5, _raio.y * 0.5)
 		if _pessoas.has(v):
@@ -923,15 +1134,20 @@ func _olhares(e: Dictionary) -> void:
 		_petalas.restart()
 
 
+func _rir(id: Variant, rodada: int) -> void:
+	if _pessoas.has(id) and _rodada == rodada and _fase in ["julgando", "votando"]:
+		_pessoas[id].no.tocar("rindo")
+
+
 ## Acende o holofote em quem ganhou. Com null, apaga.
 func _premiar(id: Variant) -> void:
 	_vencedor = id
 	if id == null or not _pessoas.has(id):
 		return
-	var onde := _borda(_pessoas[id].angulo, 0.2)
+	var onde: Vector3 = _pessoas[id].no.position
 	_foco = onde + Vector3(0, 1.0, 0)
 	_facho.position = onde
-	_canhao.look_at_from_position(onde * 0.45 + Vector3(0, 4.6, 0.8), onde + Vector3(0, 0.9, 0))
+	_canhao.look_at_from_position(onde * 0.45 + Vector3(0, 4.6, 0.8 if not _no_podio else 2.6), onde + Vector3(0, 0.9, 0))
 
 
 # --- Cartas escritas --------------------------------------------------------
