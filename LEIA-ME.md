@@ -35,13 +35,18 @@ Também é do pacote: antes de mexer, lê `arte/mamulengo/cartas/ESTETICA-CARTAS
 Quem cria a sala escolhe o baralho da partida, e dá para trocar entre uma partida e outra:
 
 - **Velório**: morte, motel e parente.
+- **Família**: almoço de domingo, sogra e a piada do pavê.
 - **Firma**: crachá, reunião inútil e ódio do chefe.
 - **Boteco**: cachaça, paixão ruim e ressaca moral.
 - **Fim do mundo**: absurdo, com alienígena, seita e barata.
 - **Tudo junto**: todos os de cima misturados.
 - **Só as nossas**: só as cartas que as pessoas da sala escreveram.
 
-As cartas de quem está na sala entram em qualquer um deles. Para criar outro baralho, põe um arquivo em `servidor/baralhos/` com `nome`, `texto`, `perguntas` e `respostas`, e o nome dele na lista de `servidor/baralhos.js`. Precisa de pelo menos 40 perguntas e 100 respostas.
+As cartas de quem está na sala entram em qualquer um deles. Para criar outro baralho, põe um arquivo em `servidor/baralhos/` com `nome`, `texto`, `perguntas`, `respostas` e `pesadas` (que tem as suas próprias `perguntas` e `respostas`), e o nome dele na lista de `servidor/baralhos.js`. Só com as leves, precisa de pelo menos 40 perguntas e 100 respostas.
+
+As cartas de sexo, droga e nojeira ficam em `pesadas`. Em **Ajustes**, quem cria a sala joga **Só leves** ou **Com as pesadas** (o padrão). As cartas de quem está na sala entram nos dois casos.
+
+Nenhuma carta do jogo usa tema com criança.
 
 ## Importar um baralho
 
@@ -55,6 +60,18 @@ Em "Minhas cartas", o botão **Importar** abre um arquivo `.json` neste formato:
 ```
 
 `____` é a lacuna (até 3 por pergunta). Cada carta tem até 140 letras, com até 200 perguntas e 200 respostas por pessoa. As cartas do arquivo se somam às que já estão no aparelho, e as repetidas ficam de fora. As imagens entram depois, em **Editar**, na carta de resposta.
+
+## Baralho com código
+
+Em "Minhas cartas", **Código** guarda as cartas da pessoa no servidor, com as fotos, e devolve um código de 8 letras. Com ele, ou com o link `/?baralho=CÓDIGO`, qualquer um soma aquelas cartas às suas. Guardar de novo no mesmo aparelho atualiza o mesmo código; em outro aparelho, cria um novo. Quem tem o código vê as cartas e as fotos.
+
+Fica em `servidor/guardados.js`, e os arquivos em `dados/baralhos`: até 20 mil baralhos e 2 GB de fotos. Nada é apagado sozinho. Para tirar um do ar, apaga o arquivo `CÓDIGO.json`.
+
+## Fim da partida e troca da mão
+
+- A partida vai até 3, 5, 7 ou 10 pontos ou, na **partida rápida**, por 5, 8 ou 12 rodadas. Na rápida vence quem tiver mais pontos, e o empate dá mais de um campeão. Rodada anulada não conta.
+- **Trocar**: uma vez por partida, na hora de jogar, cada um troca quantas cartas quiser. Não vale às cegas.
+- **Derrubar uma lendária**: quem vence uma rodada em que outra pessoa jogou uma carta lendária ganha 1 ponto a mais. Não vale no sorteio, nem quando o relógio ou um robô escolhe.
 
 ## Roleta
 
@@ -149,9 +166,9 @@ Exporta de novo, que grava em `servidor/public`:
 2. No Coolify: novo recurso, a partir do repositório, Build Pack **Dockerfile**.
 3. Porta exposta: **3000**. Verificação de saúde: `/saude`.
 4. Põe um domínio com **https://**. O WebSocket usa o mesmo domínio, em `/ws`.
-5. Em armazenamento persistente (Persistent Storage), monta um volume em `/app/dados`. Sem ele, as cartas perdem o nível a cada deploy. O volume precisa aceitar escrita do usuário `node` (uid 1000).
+5. Em armazenamento persistente (Persistent Storage), monta um volume em `/app/dados`. Sem ele, as cartas perdem o nível e os baralhos com código somem a cada deploy. O volume precisa aceitar escrita do usuário `node` (uid 1000).
 6. Mantém **uma réplica só**: as salas ficam na memória do servidor. Um novo deploy encerra as partidas em andamento.
 
-Não há banco de dados: só o arquivo com a fama das cartas. As cartas de cada pessoa ficam guardadas no navegador dela.
+Não há banco de dados: só arquivos, com a fama das cartas e os baralhos com código. As outras cartas de cada pessoa ficam só no navegador dela.
 
 As cartas de resposta podem ter imagem. O navegador reduz a foto para um JPEG de até 512 px e guarda junto com as cartas. Ao entrar numa sala, ele envia as imagens ao servidor, que as mantém só na memória, enquanto a sala existir (até 60 por pessoa, 150 KB cada, 256 MB no total).

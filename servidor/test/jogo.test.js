@@ -10,7 +10,8 @@ import { criarServidor } from '../server.js';
 import { Fama } from '../fama.js';
 import { BARALHOS } from '../baralhos.js';
 
-const baralho = BARALHOS[0]; // o que a sala usa se ninguém mexer
+const juntos = (campo) => [...BARALHOS[0][campo], ...BARALHOS[0].pesadas[campo]];
+const baralho = { perguntas: juntos('perguntas'), respostas: juntos('respostas') }; // o que a sala usa se ninguém mexer
 // Sem regra informada, as rodadas são normais: a roleta tem os testes dela.
 const montar = (n, regra = null) => {
   const s = new Sala('TEST', BARALHOS);
@@ -31,29 +32,35 @@ const contar = (s) => {
 
 test('baralhos: sem repetidas, dentro do limite e com cartas para a mesa cheia', () => {
   for (const campo of ['perguntas', 'respostas']) {
-    const todas = BARALHOS.flatMap((b) => b[campo]);
+    const todas = BARALHOS.flatMap((b) => [...b[campo], ...b.pesadas[campo]]);
     assert.equal(new Set(todas).size, todas.length);
     assert.ok(todas.every((t) => t === t.trim() && t && t.length <= 140));
   }
   for (const b of BARALHOS) {
     assert.ok(b.nome && b.texto);
     assert.ok(b.perguntas.length >= 40 && b.respostas.length >= 100, b.id);
-    assert.ok(b.perguntas.every((p) => (p.match(/_+/g) ?? []).every((l) => l === '____')), b.id);
+    assert.ok(b.perguntas.length + b.pesadas.perguntas.length >= 60 && b.respostas.length + b.pesadas.respostas.length >= 160, b.id);
+    assert.ok([...b.perguntas, ...b.pesadas.perguntas].every((p) => (p.match(/_+/g) ?? []).every((l) => l === '____')), b.id);
   }
 });
 
-test('a sala joga só com o baralho escolhido, mais as cartas de quem está nela', () => {
-  for (const b of [...BARALHOS, { id: 'todos', perguntas: BARALHOS.flatMap((x) => x.perguntas), respostas: BARALHOS.flatMap((x) => x.respostas) }]) {
+test('a sala joga só com o baralho e o peso escolhidos, mais as cartas de quem está nela', () => {
+  const juntar = (campo, peso) => BARALHOS.flatMap((b) => cartasDe(b, campo, peso));
+  const cartasDe = (b, campo, peso) => (peso === 'leve' ? b[campo] : [...b[campo], ...b.pesadas[campo]]);
+  for (const peso of ['pesado', 'leve']) for (const id of [...BARALHOS.map((b) => b.id), 'todos']) {
     const s = montar(10);
+    assert.equal(s.config.peso, 'pesado');
     s.definirCartas(2, ['Minha pergunta'], ['Minha resposta']);
-    s.configurar(1, { baralho: b.id });
-    s.configurar(1, { baralho: 'inventado' });
+    s.configurar(1, { baralho: id, peso });
+    s.configurar(1, { baralho: 'inventado', peso: 'inventado' });
     assert.throws(() => s.configurar(2, { baralho: 'velorio' }), /Só quem criou/);
-    assert.equal(s.estadoPara(2).config.baralho, b.id);
+    assert.equal(s.estadoPara(2).config.baralho, id);
     s.iniciar(1);
-    assert.deepEqual(new Set(s.todasPerguntas), new Set([...b.perguntas, 'Minha pergunta']));
+    const b = BARALHOS.find((x) => x.id === id);
+    const espera = (campo) => (b ? cartasDe(b, campo, peso) : juntar(campo, peso));
+    assert.deepEqual(new Set(s.todasPerguntas), new Set([...espera('perguntas'), 'Minha pergunta']));
     const textos = [...s.monte, ...s.jogadores.flatMap((j) => j.mao)].map((c) => c.texto);
-    assert.deepEqual(new Set(textos), new Set([...b.respostas, 'Minha resposta']));
+    assert.deepEqual(new Set(textos), new Set([...espera('respostas'), 'Minha resposta']));
   }
 });
 
@@ -726,4 +733,129 @@ test('o sino do juiz tira tempo de quem falta, com limite', () => {
   const curto = s.prazo;
   s.tocarSino(s.juiz);
   assert.equal(s.prazo, curto); // perto do fim ele faz barulho, mas não tira mais nada
+});
+
+test('partida rápida: acaba no número de rodadas, e vence quem tem mais pontos', () => {
+  const s = montar(3);
+  s.configurar(1, { rodadas: 5, meta: 3 });
+  s.configurar(1, { rodadas: 4 });
+  s.iniciar(1);
+  jogarTodos(s);
+  s.anular(); // a rodada anulada não conta
+  for (let i = 1; i <= 5; i++) {
+    assert.equal(s.estadoPara(1).feitas, i - 1);
+    jogarTodos(s);
+    for (const j of s.jogadores) j.pontos = { [s.ordem[0]]: 8, [s.ordem[1]]: 9 }[j.id] ?? 2; // os pontos não acabam a partida
+    s.premiar([s.ordem[0]]);
+    assert.equal(s.fase, i === 5 ? 'fim' : 'resultado');
+    if (i < 5) s.proxima();
+  }
+  assert.deepEqual(s.estadoPara(2).campeoes, [...s.ordem].sort());
+  assert.equal(s.estadoPlateia().campeoes.length, 2);
+  s.denovo(1);
+  assert.equal(s.feitas, 0);
+  assert.equal(s.config.rodadas, 5);
+});
+
+test('trocar a mão: uma vez por partida, só antes de jogar, sem perder carta', () => {
+  const s = montar(3);
+  s.configurar(1, { roleta: [] });
+  s.iniciar(1);
+  const total = contar(s);
+  const j = s.jogadores.find((x) => x.id !== s.juiz);
+  const antes = j.mao.map((c) => c.id);
+  assert.throws(() => s.trocarMao(s.juiz, [s.achar(s.juiz).mao[0].id]));
+  assert.throws(() => s.trocarMao(j.id, []));
+  assert.throws(() => s.trocarMao(j.id, [antes[0], antes[0]]));
+  assert.throws(() => s.trocarMao(j.id, [999_999]));
+  assert.equal(s.estadoPara(j.id).trocou, false);
+  s.trocarMao(j.id, antes.slice(0, 4));
+  assert.equal(j.mao.length, MAO);
+  assert.ok(antes.slice(0, 4).every((id) => !j.mao.some((c) => c.id === id)));
+  assert.ok(antes.slice(4).every((id) => j.mao.some((c) => c.id === id)));
+  assert.equal(contar(s), total);
+  assert.equal(s.estadoPara(j.id).trocou, true);
+  assert.throws(() => s.trocarMao(j.id, [j.mao[0].id]), /já trocou/);
+  // Com o monte vazio, as que saíram voltam, e a mão continua cheia.
+  const outro = s.jogadores.find((x) => x.id !== s.juiz && x !== j);
+  s.monte = []; s.descarte = [];
+  s.trocarMao(outro.id, outro.mao.map((c) => c.id));
+  assert.equal(outro.mao.length, MAO);
+  jogarTodos(s);
+  s.premiar([j.id]);
+  s.fase = 'fim';
+  s.denovo(1);
+  assert.equal(j.trocou, false);
+});
+
+test('vencer uma lendária dos outros vale 1 ponto a mais', () => {
+  for (const [regra, automatica, ganho] of [[null, false, 2], [null, true, 1], ['sorteio', false, 1]]) {
+    const s = montar(4, regra);
+    s.iniciar(1);
+    const [a, b] = s.jogadores.filter((j) => j.id !== s.juiz);
+    const lenda = b.mao[0];
+    s.fama.nivelResposta = ({ texto }) => (texto === lenda.texto ? 3 : 0);
+    jogarTodos(s);
+    if (s.fase !== 'julgando') s.fase = 'julgando';
+    const antes = a.pontos;
+    s.automatica = automatica;
+    s.jogadas.set(b.id, [lenda]);
+    if (regra !== 'sorteio') s.premiar([a.id]); else { s.ganhos.clear(); a.pontos = antes; s.premiar([a.id]); }
+    assert.equal(a.pontos - antes, ganho);
+    assert.equal(s.estadoPara(a.id).derrubadas.length, ganho - 1);
+  }
+  // A lendária que vence não derruba ninguém.
+  const s = montar(4);
+  s.iniciar(1);
+  const b = s.jogadores.find((j) => j.id !== s.juiz);
+  const lenda = b.mao[0];
+  s.fama.nivelResposta = ({ texto }) => (texto === lenda.texto ? 3 : 0);
+  s.jogadas.set(b.id, [lenda]);
+  s.premiar([b.id]);
+  assert.equal(b.pontos, 1);
+});
+
+test('pela rede: guardar um baralho com código, abrir em outro aparelho e atualizar só com a chave', async () => {
+  const pasta = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'guardados-')), 'baralhos');
+  const foto = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 2, 0, 2, 0, 1, 1, 0x11, 0]), Buffer.from('foto')]);
+  const hash = createHash('sha256').update(foto).digest('hex');
+  let srv;
+  const ligar = async () => { srv = criarServidor({ pasta: 'nao-existe', pastaGuardados: pasta }); await new Promise((ok) => srv.listen(0, ok)); return srv.address().port; };
+  const pedir = async (porta, msg) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${porta}/ws`);
+    await new Promise((ok) => ws.on('open', ok));
+    const r = new Promise((ok) => ws.on('message', (d) => ok(JSON.parse(d))));
+    ws.send(JSON.stringify(msg));
+    const m = await r;
+    ws.close();
+    return m;
+  };
+  try {
+    let porta = await ligar();
+    const cartas = { perguntas: ['O que é __?'], respostas: [{ texto: 'Um pudim', imagem: hash }, 'Um vaso'] };
+    const g = await pedir(porta, { t: 'guardar', ...cartas });
+    assert.match(g.codigo, /^[A-Z]{8}$/);
+    assert.deepEqual(g.faltam, [hash]);
+    const mandar = (chave, corpo = foto) => fetch(`http://127.0.0.1:${porta}/guardados/${g.codigo}`, { method: 'POST', headers: { 'x-chave': chave }, body: corpo }).then((r) => r.status);
+    assert.equal(await mandar('errada'), 409);
+    assert.equal(await mandar(g.chave, Buffer.from('nada')), 415);
+    assert.equal(await mandar(g.chave), 204);
+    srv.encerrar();
+    porta = await ligar(); // continua lá depois de reiniciar o servidor
+    const b = await pedir(porta, { t: 'abrir', codigo: `${g.codigo.slice(0, 4).toLowerCase()}-${g.codigo.slice(4)}` });
+    assert.deepEqual(b, { t: 'baralho', codigo: g.codigo, perguntas: ['O que é ____?'], respostas: [{ texto: 'Um pudim', imagem: hash }, { texto: 'Um vaso' }] });
+    const baixar = (codigo) => fetch(`http://127.0.0.1:${porta}/guardados/${codigo}/${hash}.jpg`);
+    assert.deepEqual(Buffer.from(await (await baixar(g.codigo)).arrayBuffer()), foto);
+    assert.equal((await baixar('ABCDEFGH')).status, 404);
+    const meu = await pedir(porta, { t: 'guardar', perguntas: ['Nova?'], respostas: [], codigo: g.codigo, chave: g.chave });
+    assert.equal(meu.codigo, g.codigo);
+    const alheio = await pedir(porta, { t: 'guardar', perguntas: ['Invasão?'], respostas: [], codigo: g.codigo, chave: 'outra' });
+    assert.notEqual(alheio.codigo, g.codigo);
+    assert.deepEqual((await pedir(porta, { t: 'abrir', codigo: g.codigo })).perguntas, ['Nova?']);
+    for (const codigo of ['../../fama', 'ZZZZZZZZ', '', null]) assert.equal((await pedir(porta, { t: 'abrir', codigo })).t, 'erro');
+    assert.equal((await pedir(porta, { t: 'guardar', perguntas: [], respostas: [] })).t, 'erro');
+  } finally {
+    srv.encerrar();
+    fs.rmSync(path.dirname(pasta), { recursive: true });
+  }
 });
