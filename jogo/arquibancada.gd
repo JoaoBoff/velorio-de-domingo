@@ -116,6 +116,8 @@ func _escrever(cor: Color, tam: int) -> Label3D:
 	t.outline_modulate = Color("231425")
 	t.outline_size = 22
 	t.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	# De dentro da arquibancada, o nome de quem está do lado taparia o palco.
+	t.visibility_range_begin = 5.0
 	add_child(t)
 	return t
 
