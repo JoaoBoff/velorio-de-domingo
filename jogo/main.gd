@@ -46,7 +46,7 @@ var _urna := []
 var _faixas: Control
 var selecao: Array[int] = []
 ## Perguntas são textos. Respostas são {"texto", "imagem"}, onde imagem é o hash do arquivo ou "".
-var minhas := {"nome": "", "perguntas": [], "respostas": [], "figura": -1.0, "som": -1.0}
+var minhas := {"nome": "", "perguntas": [], "respostas": [], "figura": -1.0, "som": -1.0, "codigo": "", "chave": ""}
 var aba := "respostas"
 var rascunho := {"respostas": "", "perguntas": ""}
 var rascunho_imagem := ""
@@ -54,6 +54,12 @@ var rascunho_bytes := PackedByteArray()
 ## A carta que está sendo alterada, ou null quando é uma carta nova.
 var editando: Variant = null
 var codigo_digitado := ""
+## O código de um baralho guardado, que a pessoa digitou ou recebeu num link.
+var baralho_digitado := ""
+## Enquanto as fotos de um baralho guardado sobem ou descem.
+var _ocupado := false
+## Marcando as cartas que vão embora na troca da mão.
+var trocando := false
 var conectado := false
 var retrato := false
 var _largura := 0.0
@@ -165,6 +171,9 @@ func _ready() -> void:
 		var r: Variant = JSON.parse_string(salvo) if salvo else null
 		if r is Dictionary and ver == "":
 			rede.retomada = r
+		baralho_digitado = str(JavaScriptBridge.eval("(new URLSearchParams(location.search).get('baralho')||'').slice(0,9).toUpperCase()"))
+		if baralho_digitado != "" and rede.retomada.is_empty():
+			tela = "codigo"
 		# Quem volta, ou foi chamado da plateia, não passa pela tela inicial.
 		if not rede.retomada.is_empty():
 			tela = "sala"
@@ -286,6 +295,10 @@ func _ao_receber(m: Dictionary) -> void:
 			_enviar_imagem()
 		"sino":
 			_tocar_sino(m)
+		"guardado":
+			_baralho_guardado(m)
+		"baralho":
+			_baralho_chegou(m)
 		"erro":
 			_avisar(m.msg)
 		"plateia":
@@ -312,8 +325,12 @@ func _ao_receber(m: Dictionary) -> void:
 			_tempo_acabou = int(m.resta) <= 0
 			if antes.get("rodada") != m.rodada or antes.get("fase") != m.fase:
 				selecao.clear()
+				trocando = false
 				_urna = []
-			if tela == "editor":
+			elif trocando and (m.trocou or _estou_pronto()):
+				selecao.clear()
+				trocando = false
+			if tela in ["editor", "codigo"]:
 				if m.fase == "lobby" or antes.get("fase") == m.fase:
 					return
 				_avisar("O jogo começou!")
@@ -828,6 +845,11 @@ func _faixa_pergunta(t: String, tam := 23, respostas: Array = []) -> PanelContai
 ## Aviso das cartas que subiram de nível nesta rodada.
 func _faixa_subiu(carta: Dictionary) -> Control:
 	var nivel: Array = NIVEIS[int(carta.nivel)]
+	return _faixa_carta("Carta virou %s: " % nivel[0].to_lower(), carta)
+
+
+func _faixa_carta(antes: String, carta: Dictionary) -> Control:
+	var nivel: Array = NIVEIS[int(carta.nivel)]
 	var p := PanelContainer.new()
 	p.mouse_filter = MOUSE_FILTER_IGNORE
 	var s := Recorte.novo(TINTA, 12, 7, 0.9)
@@ -841,8 +863,7 @@ func _faixa_subiu(carta: Dictionary) -> Control:
 	var t: String = carta.texto if carta.texto != "" else "carta de imagem"
 	if t.length() > limite:
 		t = t.left(limite - 2).strip_edges() + "..."
-	var frase := "Carta virou %s: %s" % [nivel[0].to_lower(), t]
-	p.add_child(_texto(frase, 15 if retrato else 17, nivel[2]))
+	p.add_child(_texto(antes + t, 15 if retrato else 17, nivel[2]))
 	return p
 
 
@@ -887,6 +908,7 @@ func _desenhar() -> void:
 	match tela:
 		"editor": _tela_editor(m)
 		"ajustes": _tela_ajustes(m)
+		"codigo": _tela_codigo(m)
 		"sala":
 			if estado.is_empty():
 				m.add_child(_texto("Entrando na sala...", 22))
@@ -920,7 +942,7 @@ func _por_cena() -> void:
 		mesa.mostrar(estado, _prazo)
 	elif estado.is_empty():
 		mesa.enfeitar()
-	veu.visible = tela in ["editor", "ajustes"]
+	veu.visible = tela in ["editor", "ajustes", "codigo"]
 	if veu.visible:
 		mesa.olhar("editor")
 	elif sala:
@@ -1178,11 +1200,11 @@ func _tela_lobby(m: Control) -> void:
 		_apertar(fila)
 		b.add_child(fila)
 	b.add_child(_texto("Cartas de vocês, que entram em qualquer baralho. Perguntas: %d. Respostas: %d." % [estado.nossas.perguntas, estado.nossas.respostas], 15, APAGADO))
-	b.add_child(_opcoes("Baralho", estado.baralhos.map(func(x: Dictionary) -> Array: return [x.id, x.nome]), estado.config.baralho, "baralho", dono, 3 if retrato else 2))
+	b.add_child(_opcoes("Baralho", estado.baralhos.map(func(x: Dictionary) -> Array: return [x.id, x.nome]), estado.config.baralho, "baralho", dono, 4 if retrato else 3))
 	for x: Dictionary in estado.baralhos:
 		if x.id == estado.config.baralho:
 			b.add_child(_texto(x.texto, 16))
-	b.add_child(_texto("Até %d pontos. %d segundos por jogada. %s." % [int(estado.config.meta), int(estado.config.tempo), _resumo_da_roleta()], 15, APAGADO))
+	b.add_child(_texto("%s %s. %d segundos por jogada. %s." % ["Só cartas leves." if estado.config.peso == "leve" else "Cartas leves e pesadas.", "Partida rápida de %d rodadas" % int(estado.config.rodadas) if estado.config.rodadas > 0 else "Até %d pontos" % int(estado.config.meta), int(estado.config.tempo), _resumo_da_roleta()], 15, APAGADO))
 	var falta: int = int(estado.minimo) - estado.jogadores.filter(func(j: Dictionary) -> bool: return j.online).size()
 	var l := _linha()
 	l.add_child(_botao("Sair", _sair, false))
@@ -1225,10 +1247,26 @@ func _tela_ajustes(m: Control) -> void:
 	a.add_child(_texto("Ajustes da partida", 32 if retrato else 48, PAPEL, true))
 	var f := _folha(10)
 	a.add_child(f[0])
-	f[1].add_child(_opcoes("Cenário", [["circo", "Circo"], ["boteco", "Boteco"], ["capela", "Capela"]], estado.config.get("cenario", "circo"), "cenario", dono))
-	f[1].add_child(_opcoes("Plateia", [[true, "Aberta"], [false, "Fechada"]], estado.config.get("plateia", true), "plateia", dono))
-	f[1].add_child(_opcoes("Respostas", [[true, "Uma por vez"], [false, "Todas juntas"]], estado.config.get("revelar", true), "revelar", dono))
-	f[1].add_child(_opcoes("Pontos para vencer", [[3, "3"], [5, "5"], [7, "7"], [10, "10"]], int(estado.config.meta), "meta", dono))
+	var peso := _opcoes("Cartas", [["leve", "Só leves"], ["pesado", "Com as pesadas"]], estado.config.peso, "peso", dono)
+	var ver := _opcoes("Respostas", [[true, "Uma por vez"], [false, "Todas juntas"]], estado.config.get("revelar", true), "revelar", dono)
+	var cenario := _opcoes("Cenário", [["circo", "Circo"], ["boteco", "Boteco"], ["capela", "Capela"]], estado.config.get("cenario", "circo"), "cenario", dono)
+	var aberta := _opcoes("Plateia", [[true, "Aberta"], [false, "Fechada"]], estado.config.get("plateia", true), "plateia", dono)
+	for par: Array in [[peso, ver], [cenario, aberta]]:
+		if retrato:
+			for x: Control in par:
+				f[1].add_child(x)
+		else:
+			var l := _linha(16)
+			for x: Control in par:
+				l.add_child(x)
+			f[1].add_child(l)
+	# Pontos ou rodadas: escolher um desliga o outro.
+	var fins: Array = estado.metas.map(func(n: float) -> Array: return [{"meta": int(n), "rodadas": 0}, "%d pontos" % int(n)])
+	for n: float in estado.rodadas:
+		if n > 0:
+			fins.append([{"rodadas": int(n)}, "%d rodadas" % int(n)])
+	var fim := {"rodadas": int(estado.config.rodadas)} if estado.config.rodadas > 0 else {"meta": int(estado.config.meta), "rodadas": 0}
+	f[1].add_child(_opcoes("A partida vai até", fins, fim, "fim", dono, 4))
 	f[1].add_child(_opcoes("Segundos por jogada", estado.tempos.map(func(t: float) -> Array: return [int(t), str(int(t))]), int(estado.config.tempo), "tempo", dono))
 	f[1].add_child(_texto("Com mais de 4 respostas na mesa, quem julga ganha 3 segundos por resposta a mais.", 15, APAGADO))
 	if dono:
@@ -1244,6 +1282,11 @@ func _tela_ajustes(m: Control) -> void:
 	var lista := _coluna(8)
 	for regra in estado.regras:
 		lista.add_child(_linha_regra(regra, ligadas.has(regra.id), dono))
+	if retrato:
+		# No celular não cabe tudo: os ajustes rolam junto com as regras.
+		a.remove_child(f[0])
+		lista.add_child(f[0])
+		lista.move_child(f[0], 0)
 	rolagem = _rolar(lista)
 	b.add_child(rolagem)
 	b.add_child(_botao("Pronto", func() -> void:
@@ -1295,12 +1338,17 @@ func _opcoes(titulo: String, itens: Array, atual: Variant, chave: String, ativo:
 	l.add_theme_constant_override("v_separation", 8)
 	for i in itens:
 		var escolhido: bool = i[0] == atual
-		var b := _botao(i[1], func() -> void: rede.enviar({"t": "config", chave: i[0]}), escolhido, ativo or escolhido)
+		var b := _botao(i[1], func() -> void: rede.enviar({"t": "config"}.merged(i[0] if i[0] is Dictionary else {chave: i[0]})), escolhido, ativo or escolhido)
 		b.size_flags_horizontal = SIZE_EXPAND_FILL
 		b.add_theme_font_size_override("font_size", 16)
 		b.add_theme_stylebox_override("normal", Recorte.novo(CERVEJA if escolhido else CAMPO, 14, 10, 1.0, 0.0))
 		b.add_theme_color_override("font_color", TINTA)
 		b.add_theme_color_override("font_disabled_color", TINTA if escolhido else APAGADO)
+		if l.columns > 3:
+			for e in ["normal", "hover", "pressed", "disabled"]:
+				b.get_theme_stylebox(e).content_margin_left = 5
+				b.get_theme_stylebox(e).content_margin_right = 5
+			b.add_theme_font_size_override("font_size", 15)
 		if not ativo:
 			b.mouse_filter = MOUSE_FILTER_IGNORE
 		l.add_child(b)
@@ -1661,7 +1709,7 @@ func _ganhos() -> String:
 
 
 func _campeoes() -> String:
-	var nomes: Array = estado.jogadores.filter(func(j: Dictionary) -> bool: return j.pontos >= estado.config.meta).map(func(j: Dictionary) -> String: return j.nome)
+	var nomes: Array = estado.jogadores.filter(func(j: Dictionary) -> bool: return estado.campeoes.has(j.id)).map(func(j: Dictionary) -> String: return j.nome)
 	return " e ".join(nomes) + (" venceram" if nomes.size() > 1 else " venceu")
 
 
@@ -1706,9 +1754,33 @@ func _falto_eu() -> bool:
 	return false
 
 
+## Uma vez por partida, cada um troca quantas cartas quiser da mão.
+func _modo_troca(sim: bool) -> void:
+	trocando = sim
+	selecao.clear()
+	if sim:
+		_avisar("Dá para trocar uma vez por partida, quantas cartas quiser.")
+	_redesenhar()
+
+
+func _trocar_mao() -> void:
+	Som.tocar("baralho", 0.6)
+	rede.enviar({"t": "trocar", "ids": selecao})
+
+
+## Na partida rápida, quanto falta para acabar.
+func _contagem_de_rodadas() -> Control:
+	var total := int(estado.config.rodadas)
+	var atual := mini(total, int(estado.feitas) + (0 if estado.fase in ["resultado", "fim"] else 1))
+	var t := _texto("Última rodada" if atual == total else "Rodada %d de %d" % [atual, total], 17, CERVEJA, true)
+	t.add_theme_color_override("font_outline_color", TINTA)
+	t.add_theme_constant_override("outline_size", 8)
+	return t
+
+
 ## Manda ao servidor o que está marcado. Devolve false se a escolha está incompleta.
 func _confirmar() -> bool:
-	if selecao.size() != (int(estado.lacunas) if estado.fase == "jogando" else 1):
+	if trocando or selecao.size() != (int(estado.lacunas) if estado.fase == "jogando" else 1):
 		return false
 	Som.tocar("carta_joga", 0.9)
 	match estado.fase:
@@ -1746,6 +1818,8 @@ func _tela_jogo(m: Control) -> void:
 				titulo = "Tu é o juiz. Apressa esse povo." if _faltam().size() > 0 else "Tu é o juiz."
 			elif pronto:
 				titulo = "Carta na mesa. Esperando os outros."
+			elif trocando:
+				titulo = "Marca as que vão embora"
 			else:
 				titulo = "Escolhe tua carta" if n == 1 else "Escolhe %d cartas, na ordem" % n
 		"revelando":
@@ -1779,11 +1853,11 @@ func _tela_jogo(m: Control) -> void:
 			var id := int(c.id)
 			var pos := selecao.find(id)
 			var pode := not pronto
-			var k := _carta_viva("m%d" % id, [c], tam, pos >= 0, _marcar.bind(id) if pode else Callable(), str(pos + 1) if pos >= 0 and n > 1 and fase == "jogando" else "")
+			var k := _carta_viva("m%d" % id, [c], tam, pos >= 0, _marcar.bind(id) if pode else Callable(), str(pos + 1) if pos >= 0 and n > 1 and fase == "jogando" and not trocando else "")
 			if not pode:
 				k.modulate = Color(0.72, 0.72, 0.78)
 			cartas.append(k)
-		for id in selecao if fase == "jogando" else []:
+		for id in selecao if fase == "jogando" and not trocando else []:
 			escolhidas.append_array(estado.mao.filter(func(c: Dictionary) -> bool: return int(c.id) == id))
 	else:
 		for i in estado.jogadas.size():
@@ -1819,7 +1893,7 @@ func _tela_jogo(m: Control) -> void:
 	else:
 		# A carta de verdade, com a folga da sombra em volta.
 		# Com avisos embaixo dela, encolhe para as cartas da mesa não saírem da tela.
-		var sobra := get_viewport_rect().size.y - tam.y - (172 if legendas else 146) - 44 * mini(3, estado.subiram.size()) - (62 if estado.regra else 0)
+		var sobra := get_viewport_rect().size.y - tam.y - (172 if legendas else 146) - 44 * mini(3, estado.subiram.size() + mini(1, estado.derrubadas.size())) - (62 if estado.regra else 0) - (24 if estado.config.rodadas > 0 else 0) - (24 if not estado.derrubadas.is_empty() else 0)
 		var alto := clampf(sobra, 160.0, PERGUNTA)
 		var carta := Carta.new("pergunta", Vector2(alto / 1.4, alto), _trechos(estado.pergunta, escolhidas))
 		pergunta = MarginContainer.new()
@@ -1833,8 +1907,12 @@ func _tela_jogo(m: Control) -> void:
 	var avisos := _coluna(8)
 	avisos.mouse_filter = MOUSE_FILTER_IGNORE
 	avisos.add_child(pergunta)
+	if estado.config.rodadas > 0:
+		avisos.add_child(_contagem_de_rodadas())
 	avisos.add_child(_faixa_regra())
-	for c in estado.subiram.slice(0, 2 if retrato else 3):
+	for c in estado.derrubadas.slice(0, 1):
+		avisos.add_child(_faixa_carta("+1 por derrubar a lendária: " if not retrato else "+1, caiu a lendária: ", c))
+	for c in estado.subiram.slice(0, (2 if retrato else 3) - mini(1, estado.derrubadas.size())):
 		avisos.add_child(_faixa_subiu(c))
 	topo.add_child(avisos)
 	if not retrato:
@@ -1905,7 +1983,12 @@ func _tela_jogo(m: Control) -> void:
 		acao = _botao("Próxima" if estado.jogadas.size() < int(estado.get("respostas", 0)) else {"mesa": "Votar", "sorteio": "Ver quem ganhou"}.get(estado.regra, "Escolher"), func() -> void: rede.enviar({"t": "mostrar"}))
 	elif fase == "jogando" and juiz and int(estado.get("sinos", 0)) > 0 and _faltam().size() > 0:
 		acao = _botao("Tocar o sino (%d)" % int(estado.sinos), func() -> void: rede.enviar({"t": "sino"}))
+	elif fase == "jogando" and trocando:
+		acoes.add_child(_botao("Voltar", _modo_troca.bind(false), false))
+		acao = _botao("Trocar %d" % selecao.size() if selecao.size() > 0 else "Trocar", _trocar_mao, true, selecao.size() > 0)
 	elif fase == "jogando" and not pronto:
+		if not estado.trocou and estado.regra != "cegas":
+			acoes.add_child(_botao("Trocar", _modo_troca.bind(true), false))
 		acao = _botao("Jogar", _confirmar, true, selecao.size() == n)
 	elif fase == "julgando" and juiz:
 		acao = _botao("Essa venceu", _confirmar, true, selecao.size() == 1)
@@ -2033,7 +2116,7 @@ func _nome_na_carta(nome: String, venceu: bool) -> Control:
 
 
 func _marcar(id: int) -> void:
-	var limite := int(estado.lacunas) if estado.fase == "jogando" else 1
+	var limite: int = estado.mao.size() if trocando else int(estado.lacunas) if estado.fase == "jogando" else 1
 	if selecao.has(id):
 		selecao.erase(id)
 	else:
@@ -2050,10 +2133,20 @@ func _tela_editor(m: Control) -> void:
 	var b: VBoxContainer = cols[1]
 	a.size_flags_stretch_ratio = 0.9
 	var topo := _linha(8)
-	var titulo := _texto("Minhas cartas", 32 if retrato else 48, PAPEL, true)
+	var titulo := _texto("Minhas cartas", 28 if retrato else 34, PAPEL, true)
 	titulo.size_flags_horizontal = SIZE_EXPAND_FILL
 	topo.add_child(titulo)
+	var guardar := _botao("Código", func() -> void:
+		tela = "codigo"
+		_redesenhar(), false)
+	guardar.size_flags_vertical = SIZE_SHRINK_CENTER
+	topo.add_child(guardar)
 	topo.add_child(_botao_importar())
+	if retrato:
+		for x in [topo.get_child(1), topo.get_child(2)]:
+			for e in ["normal", "hover", "pressed"]:
+				x.get_theme_stylebox(e).content_margin_left = 12
+				x.get_theme_stylebox(e).content_margin_right = 12
 	a.add_child(topo)
 	_ed_abas = _linha(8)
 	a.add_child(_ed_abas)
@@ -2105,6 +2198,11 @@ func _importar(conteudo: String) -> void:
 	if not d is Dictionary or not (d.get("perguntas") is Array or d.get("respostas") is Array):
 		_avisar("O arquivo precisa ter as listas \"perguntas\" e \"respostas\".")
 		return
+	_somar(d)
+
+
+## Junta cartas às deste aparelho. As repetidas e as que não cabem ficam de fora.
+func _somar(d: Dictionary, perdidas: Array = []) -> void:
 	var entraram := {"perguntas": 0, "respostas": 0}
 	var fora := 0
 	for tipo: String in entraram:
@@ -2117,19 +2215,28 @@ func _importar(conteudo: String) -> void:
 			t = " ".join(t.split("\n")).strip_edges() if t is String else ""
 			if tipo == "perguntas":
 				t = _normalizar(t)
-			var repetida := lista.any(func(x: Variant) -> bool: return (x if x is String else x.texto) == t)
-			if t == "" or t.length() > MAX_TEXTO or t.count("____") > 3 or repetida or lista.size() >= MAX_CARTAS:
+			var foto := _imagem_de(c) if c is Dictionary else ""
+			if foto != "" and (perdidas.has(foto) or not FileAccess.file_exists(_arquivo_imagem(foto))):
+				foto = ""
+			if foto != "" and lista.filter(func(x: Dictionary) -> bool: return x.imagem != "").size() >= MAX_IMAGENS:
+				fora += 1
+				continue
+			var repetida := lista.any(func(x: Variant) -> bool: return (x if x is String else x.texto) == t and (x is String or foto == "" or x.imagem == foto))
+			if t == "" and foto == "" or t.length() > MAX_TEXTO or t.count("____") > 3 or repetida or lista.size() >= MAX_CARTAS:
 				fora += 1
 				continue
 			if tipo == "perguntas":
 				lista.append(t)
 			else:
-				lista.append({"texto": t, "imagem": ""})
+				lista.append({"texto": t, "imagem": foto})
 			entraram[tipo] += 1
 	var resumo := "Entraram %d perguntas e %d respostas." % [entraram.perguntas, entraram.respostas]
 	if fora > 0:
 		resumo += " %d ficaram de fora: repetidas, vazias, longas ou acima do limite." % fora
+	if not perdidas.is_empty():
+		resumo += " %d fotos não chegaram." % perdidas.size()
 	_avisar(resumo)
+	_apagar_imagens_soltas()
 	if entraram.perguntas + entraram.respostas == 0:
 		return
 	_salvar()
@@ -2138,6 +2245,140 @@ func _importar(conteudo: String) -> void:
 	# O arquivo pode terminar de abrir depois que a pessoa já saiu do editor.
 	if tela == "editor":
 		_editor_atualizar()
+	elif tela == "codigo":
+		_redesenhar()
+
+
+# --- Baralho com código -----------------------------------------------------------
+
+## Guarda as cartas deste aparelho no servidor, e abre as que alguém guardou.
+func _tela_codigo(m: Control) -> void:
+	var centro := CenterContainer.new()
+	m.add_child(centro)
+	var f := _folha(12)
+	f[0].custom_minimum_size.x = 400 if retrato else 520
+	centro.add_child(f[0])
+	var v: VBoxContainer = f[1]
+	v.add_child(_texto("Baralho com código", 32, TINTA, true))
+	var n := _total_minhas()
+	var tem: bool = minhas.codigo != ""
+	if tem:
+		v.add_child(_texto("O código das tuas cartas. Com ele, tu abre o baralho em outro aparelho ou passa para os amigos.", 17))
+		var letras := _texto(_codigo_bonito(minhas.codigo), 46, TINTA, true)
+		letras.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(letras)
+	else:
+		v.add_child(_texto("Guarda as tuas cartas no servidor, com as fotos, e ganha um código. Com ele, tu abre o baralho em outro aparelho ou passa para os amigos." if n > 0 else "Ainda não tem carta tua para guardar. Escreve alguma ou abre o baralho de um amigo.", 17))
+	var l := _linha()
+	if tem:
+		var copiar := _botao("Copiar link", _copiar_baralho)
+		copiar.size_flags_horizontal = SIZE_EXPAND_FILL
+		l.add_child(copiar)
+	if n > 0:
+		var g := _botao("Guardar de novo" if tem else "Guardar %d cartas" % n, _guardar_baralho, not tem, not _ocupado)
+		g.size_flags_horizontal = SIZE_EXPAND_FILL
+		l.add_child(g)
+	v.add_child(l)
+	if tem:
+		v.add_child(_texto("Mudou alguma carta? Guarda de novo, e o código continua o mesmo.", 15, APAGADO))
+	v.add_child(_texto("Quem tem o código vê as cartas e as fotos.", 15, APAGADO))
+	v.add_child(_texto("Abrir um baralho", 22, TINTA, true))
+	var k := _linha()
+	var c := _campo(baralho_digitado, "Código de 8 letras", 9, func(t: String) -> void: baralho_digitado = t.to_upper())
+	c.size_flags_horizontal = SIZE_EXPAND_FILL
+	c.text_submitted.connect(func(_t: String) -> void: _abrir_baralho())
+	k.add_child(c)
+	k.add_child(_botao("Abrir", _abrir_baralho, baralho_digitado != "", not _ocupado))
+	v.add_child(k)
+	v.add_child(_texto("As cartas dele se somam às tuas.", 15, APAGADO))
+	v.add_child(_botao("Pronto", func() -> void:
+		tela = "editor"
+		_redesenhar(), false))
+
+
+func _codigo_bonito(c: String) -> String:
+	return c.left(4) + "-" + c.substr(4)
+
+
+func _copiar_baralho() -> void:
+	DisplayServer.clipboard_set("%s/?baralho=%s" % [rede.url_http(), minhas.codigo])
+	_avisar("Link copiado. Manda para os amigos.")
+
+
+func _guardar_baralho() -> void:
+	if not conectado:
+		_avisar("Sem conexão com o servidor.")
+		return
+	rede.enviar({"t": "guardar", "perguntas": minhas.perguntas, "respostas": minhas.respostas, "codigo": minhas.codigo, "chave": minhas.chave})
+
+
+func _abrir_baralho() -> void:
+	if not conectado:
+		_avisar("Sem conexão com o servidor.")
+	elif baralho_digitado.replace("-", "").strip_edges().length() != 8:
+		_avisar("O código do baralho tem 8 letras.")
+	elif not _ocupado:
+		rede.enviar({"t": "abrir", "codigo": baralho_digitado})
+
+
+func _baralho_guardado(m: Dictionary) -> void:
+	minhas.codigo = m.codigo
+	minhas.chave = m.chave
+	_salvar()
+	_ocupado = true
+	_redesenhar()
+	var faltou := 0
+	for i in m.faltam.size():
+		_avisar("Mandando as fotos: %d de %d." % [i + 1, m.faltam.size()])
+		var bytes := FileAccess.get_file_as_bytes(_arquivo_imagem(m.faltam[i]))
+		if bytes.is_empty() or (await _pedir("/guardados/" + m.codigo, HTTPClient.METHOD_POST, bytes, ["Content-Type: image/jpeg", "X-Chave: " + str(m.chave)]))[0] != 204:
+			faltou += 1
+	_ocupado = false
+	_avisar("Guardado. O código é %s." % _codigo_bonito(m.codigo) if faltou == 0 else "Guardado, mas %d fotos não chegaram. Guarda de novo para tentar outra vez." % faltou)
+	if tela == "codigo":
+		_redesenhar()
+
+
+func _baralho_chegou(m: Dictionary) -> void:
+	_ocupado = true
+	DirAccess.make_dir_recursive_absolute(PASTA_IMAGENS)
+	var fotos := []
+	for c: Dictionary in m.respostas:
+		var id := _imagem_de(c)
+		if id != "" and not fotos.has(id) and not FileAccess.file_exists(_arquivo_imagem(id)):
+			fotos.append(id)
+	var perdidas := []
+	for i in fotos.size():
+		_avisar("Baixando as fotos: %d de %d." % [i + 1, fotos.size()])
+		var r: Array = await _pedir("/guardados/%s/%s.jpg" % [m.codigo, fotos[i]])
+		var f := FileAccess.open(_arquivo_imagem(fotos[i]), FileAccess.WRITE) if r[0] == 200 else null
+		if f == null:
+			perdidas.append(fotos[i])
+			continue
+		f.store_buffer(r[1])
+		f.close()
+	_ocupado = false
+	baralho_digitado = ""
+	_somar(m, perdidas)
+	if tela == "codigo":
+		_redesenhar()
+
+
+## Um pedido HTTP ao servidor, com duas novas tentativas. Devolve [status, corpo].
+func _pedir(caminho: String, metodo := HTTPClient.METHOD_GET, corpo := PackedByteArray(), cab: Array = []) -> Array:
+	var saida := [0, PackedByteArray()]
+	for vez in 3:
+		var h := HTTPRequest.new()
+		h.timeout = 20.0
+		add_child(h)
+		if h.request_raw(rede.url_http() + caminho, PackedStringArray(cab), metodo, corpo) == OK:
+			var r: Array = await h.request_completed
+			saida = [r[1], r[3]]
+		h.queue_free()
+		if saida[0] in [200, 204, 404, 409]:
+			break
+		await get_tree().create_timer(1.0).timeout
+	return saida
 
 
 func _esvaziar(c: Control) -> void:

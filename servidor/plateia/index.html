@@ -185,7 +185,7 @@ function desenhar() {
   } else if (f === 'resultado' || f === 'fim') {
     const v = e.jogadas.find((j) => j.venceu);
     if (f === 'fim') {
-      const c = e.jogadores.filter((j) => j.pontos >= e.meta).map((j) => j.nome);
+      const c = e.campeoes;
       partes.push(el('h1', {}, `${c.join(' e ')} ${c.length > 1 ? 'venceram' : 'venceu'} o velório!`), blocoSubir(), mao && el('p', {}, 'Agora é com quem criou a sala. Se te chamarem, o jogo abre aqui.'));
     }
     if (e.urna.length) partes.push(blocoUrna());

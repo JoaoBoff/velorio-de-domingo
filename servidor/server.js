@@ -5,7 +5,8 @@ import zlib from 'node:zlib';
 import { createHash, randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { Sala, ErroDeJogo, limpar } from './jogo.js';
+import { Sala, ErroDeJogo, limpar, limparPerguntas, limparRespostas } from './jogo.js';
+import { Guardados } from './guardados.js';
 import { Fama } from './fama.js';
 import { BARALHOS } from './baralhos.js';
 import qrcode from 'qrcode-generator';
@@ -60,7 +61,8 @@ function convite(origem, codigo) {
   return { url, qr: Array.from({ length: n }, (_, y) => Array.from({ length: n }, (_, x) => (qr.isDark(y, x) ? 1 : 0)).join('')) };
 }
 
-export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, tempoRevelar, pausaRobo, folga = 1_000, toleranciaPlateia = 60_000, tempoSubir = 120_000, paginas = path.join(AQUI, 'plateia'), pasta = path.join(AQUI, 'public'), arquivoFama = null } = {}) {
+export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, tempoRevelar, pausaRobo, folga = 1_000, toleranciaPlateia = 60_000, tempoSubir = 120_000, paginas = path.join(AQUI, 'plateia'), pasta = path.join(AQUI, 'public'), arquivoFama = null, pastaGuardados = null } = {}) {
+  const guardados = new Guardados(pastaGuardados);
   const fama = new Fama(arquivoFama);
   const arquivos = carregarArquivos(pasta);
   const daPlateia = carregarArquivos(paginas);
@@ -73,12 +75,10 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
   };
 
   // O cliente manda o JPEG já reduzido; o nome da imagem é o hash do conteúdo.
-  function receberImagem(req, res) {
+  // `dono` confere quem manda, antes e depois de o corpo chegar, e devolve como guardar (ou null).
+  function receberImagem(req, res, dono) {
     const responder = (status, msg) => { if (!res.headersSent) res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' }).end(msg); };
-    const token = req.headers['x-token'];
-    const sala = salas.get(req.headers['x-sala']);
-    const jogador = sala?.jogadores.find((j) => j.token === token);
-    if (!jogador) { req.resume(); return responder(403, 'Entra na sala primeiro.'); }
+    if (!dono()) { req.resume(); return responder(403, 'Essa imagem não pode entrar.'); }
     const partes = [];
     let tamanho = 0;
     req.on('error', () => {});
@@ -91,10 +91,10 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
       const corpo = Buffer.concat(partes);
       const m = medirJpeg(corpo);
       if (!m || !m.largura || !m.altura || m.largura > MAX_LADO || m.altura > MAX_LADO) return responder(415, 'Isso não é uma imagem que eu aceito.');
-      if (memoriaImagens() + corpo.length > MAX_MEMORIA_IMAGENS) return responder(507, 'O servidor está cheio de imagens.');
       try {
-        if (!sala.achar(jogador.id)) return responder(403, 'Entra na sala primeiro.');
-        sala.guardarImagem(jogador.id, createHash('sha256').update(corpo).digest('hex'), corpo);
+        const guardar = dono();
+        if (!guardar) return responder(403, 'Essa imagem não pode entrar.');
+        guardar(corpo);
         responder(204);
       } catch (e) {
         if (!(e instanceof ErroDeJogo)) console.error(e);
@@ -103,11 +103,22 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     });
   }
 
+  const imagemDaSala = (req) => () => {
+    const sala = salas.get(req.headers['x-sala']);
+    const jogador = sala?.jogadores.find((j) => j.token === req.headers['x-token']);
+    return jogador && ((corpo) => {
+      if (memoriaImagens() + corpo.length > MAX_MEMORIA_IMAGENS) throw new ErroDeJogo('O servidor está cheio de imagens.');
+      sala.guardarImagem(jogador.id, createHash('sha256').update(corpo).digest('hex'), corpo);
+    });
+  };
+
   const servidor = http.createServer((req, res) => {
     const rota = req.url.split('?')[0];
-    if (rota === '/imagens' && req.method === 'POST') return receberImagem(req, res);
+    if (rota === '/imagens' && req.method === 'POST') return receberImagem(req, res, imagemDaSala(req));
+    const [, baralho, foto] = rota.match(/^\/guardados\/([A-Z]{8})(?:\/([0-9a-f]{64})\.jpg)?$/) ?? [];
+    if (baralho && !foto && req.method === 'POST') return receberImagem(req, res, () => (corpo) => guardados.guardarImagem(baralho, req.headers['x-chave'], corpo));
     const [, codigo, hash] = rota.match(/^\/imagens\/([A-Z]{4})\/([0-9a-f]{64})\.jpg$/) ?? [];
-    const imagem = salas.get(codigo)?.imagens.get(hash);
+    const imagem = foto ? guardados.imagem(baralho, foto) : salas.get(codigo)?.imagens.get(hash);
     if (imagem && req.method === 'GET') {
       return res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': imagem.length, 'cache-control': 'private, max-age=86400, immutable', 'x-content-type-options': 'nosniff' }).end(imagem);
     }
@@ -337,6 +348,12 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
   }
 
   function tratar(ws, m) {
+    if (m.t === 'guardar') {
+      if (Date.now() - (ws.guardou ?? 0) < 2_000) throw new ErroDeJogo('Calma. Espera um pouco para guardar de novo.');
+      ws.guardou = Date.now();
+      return enviar(ws, { t: 'guardado', ...guardados.guardar({ perguntas: limparPerguntas(m.perguntas), respostas: limparRespostas(m.respostas) }, String(m.codigo ?? ''), m.chave) });
+    }
+    if (m.t === 'abrir') return enviar(ws, { t: 'baralho', ...guardados.abrir(String(m.codigo ?? '').toUpperCase().replace(/[^A-Z]/g, '')) });
     if (m.t === 'assistir' && !ws.sala) return assistir(ws, m);
     if (ws.assiste) return tratarPlateia(ws, m);
     if (ws.telao) return;
@@ -377,6 +394,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
       case 'chamar': subirAoPalco(sala, id, m.id); break;
       case 'iniciar': sala.iniciar(id); contarGente(sala); break;
       case 'jogar': sala.jogar(id, m.ids); break;
+      case 'trocar': sala.trocarMao(id, m.ids); break;
       case 'passar': sala.passar(id, m.id); break;
       case 'votar': sala.votar(id, m.indice); break;
       case 'mostrar': sala.mostrarProxima(id); break;
@@ -437,7 +455,8 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const porta = Number(process.env.PORT) || 3000;
-  const s = criarServidor({ arquivoFama: path.join(process.env.DADOS || path.join(AQUI, 'dados'), 'fama.json') });
+  const dados = process.env.DADOS || path.join(AQUI, 'dados');
+  const s = criarServidor({ arquivoFama: path.join(dados, 'fama.json'), pastaGuardados: path.join(dados, 'baralhos') });
   s.listen(porta, () => console.log(`Velório de Domingo na porta ${porta}`));
   for (const sinal of ['SIGTERM', 'SIGINT']) process.on(sinal, () => { s.encerrar(); setTimeout(() => process.exit(0), 500).unref(); });
 }
