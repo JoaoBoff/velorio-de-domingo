@@ -22,4 +22,4 @@ func montar() -> void:
 		b.add_theme_font_size_override("font_size", 17)
 		g.add_child(b)
 	v.add_child(g)
-	nota("Todo mundo da mesa vê o teu boneco fazendo." if toque else "Durante a partida, é só apertar o número. Todo mundo da mesa vê.")
+	nota("Todo mundo da mesa vê. Para apontar, toca em quem tu quiser. Arrasta a cena para olhar em volta." if toque else "Durante a partida, é só apertar o número. Segura o 4 e mexe o mouse para apontar. C troca a câmera, e o botão direito olha em volta.")

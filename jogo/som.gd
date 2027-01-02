@@ -8,7 +8,9 @@ const MUSICAS := "res://musicas/"
 const VOZES := 14
 ## Cada pessoa escolhe os seus, de 0 a 1. As vozes de cada um da mesa ficam em Voz.
 const CANAIS := ["geral", "musica", "efeitos", "vozes"]
-const PADRAO := {"geral": 0.8, "musica": 0.45, "efeitos": 0.9, "vozes": 1.0}
+const PADRAO := {"geral": 1.0, "musica": 1.0, "efeitos": 1.0, "vozes": 1.0}
+## Com tudo em 100%, a música ainda fica atrás dos efeitos e das vozes.
+const MISTURA := {"geral": 0.8, "musica": 0.25, "efeitos": 0.9, "vozes": 1.0}
 
 static var no: Som
 static var volumes := PADRAO.duplicate()
@@ -63,7 +65,7 @@ static func ajustar(quais: Dictionary, mudo: bool) -> void:
 		var i := maxi(0, AudioServer.get_bus_index(c))
 		if c == "geral" or i > 0:
 			# O ouvido não é linear: ao quadrado, o meio da régua soa como metade.
-			AudioServer.set_bus_volume_linear(i, volumes[c] * volumes[c])
+			AudioServer.set_bus_volume_linear(i, volumes[c] * volumes[c] * MISTURA[c])
 	AudioServer.set_bus_mute(0, mudo)
 
 

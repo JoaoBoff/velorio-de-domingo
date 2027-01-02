@@ -3,14 +3,14 @@ class_name Gestos
 ## Os braços e a cabeça giram por cima da animação do pacote (olhar.gd), sem mexer no modelo.
 
 const TODOS := [
-	{"id": "acenar", "nome": "Acenar", "feito": "Tu acenou.", "tempo": 2.0},
-	{"id": "rir", "nome": "Rir", "feito": "Tu riu alto.", "tempo": 2.0},
-	{"id": "bater", "nome": "Bater na mesa", "feito": "Tu bateu na mesa.", "tempo": 1.6},
-	{"id": "apontar", "nome": "Apontar", "feito": "Tu apontou para a mesa.", "tempo": 1.8},
-	{"id": "chorar", "nome": "Chorar", "feito": "Tu chorou pelo finado.", "tempo": 2.8},
-	{"id": "aplaudir", "nome": "Aplaudir", "feito": "Tu aplaudiu.", "tempo": 2.2},
-	{"id": "rezar", "nome": "Rezar", "feito": "Tu rezou pelo finado.", "tempo": 2.8},
-	{"id": "dancar", "nome": "Dançar", "feito": "Tu dançou no velório.", "tempo": 3.2},
+	{"id": "acenar", "nome": "Acenar", "tempo": 2.0},
+	{"id": "rir", "nome": "Rir", "tempo": 2.0},
+	{"id": "bater", "nome": "Bater na mesa", "tempo": 1.6},
+	{"id": "apontar", "nome": "Apontar", "tempo": 1.8},
+	{"id": "chorar", "nome": "Chorar", "tempo": 2.8},
+	{"id": "aplaudir", "nome": "Aplaudir", "tempo": 2.2},
+	{"id": "rezar", "nome": "Rezar", "tempo": 2.8},
+	{"id": "dancar", "nome": "Dançar", "tempo": 3.2},
 ]
 const SONS := {"rir": "riso", "aplaudir": "aplauso"}
 
@@ -34,4 +34,25 @@ static func pose(qual: String, s: float) -> Dictionary:
 		"dancar":
 			var b := sin(s * 7.5)
 			return {"tronco": Vector3(0, 0.22 * b, 0.20 * b), "cabeca": Vector3(0, -0.15 * b, -0.24 * b), "braco_D": Vector3(-0.9 - 0.5 * b, 0, -0.7), "antebraco_D": Vector3(-0.5, 0, -0.2), "braco_E": Vector3(-0.9 + 0.5 * b, 0, 0.7), "antebraco_E": Vector3(-0.4, 0, 0.2)}
+	return {}
+
+
+## O mesmo gesto visto por quem faz: onde a mão direita fica na tela (direita, cima e frente, em metros) e
+## quanto a cabeça balança (x para baixo ou cima, y para o lado, z inclina). `pancada` é a altura da mão que bate.
+static func dos_olhos(qual: String, s: float, pancada := 0.0) -> Dictionary:
+	match qual:
+		"acenar":
+			return {"D": Vector3(0.20 + 0.07 * sin(s * 11.0), 0.06, 0.46), "cabeca": Vector3(0, 0, 0.02 * sin(s * 5.5))}
+		"rir":
+			return {"D": Vector3(0.10, -0.20, 0.38), "cabeca": Vector3(0.10 + 0.035 * sin(s * 22.0), 0, 0.03 * sin(s * 7.0))}
+		"bater":
+			return {"D": Vector3(0.24, -0.15 + 0.24 * pancada, 0.50), "cabeca": Vector3(0.05 * minf(0.0, pancada), 0, 0)}
+		"chorar":
+			return {"D": Vector3(0.11 + 0.02 * sin(s * 9.0), -0.04, 0.27), "cabeca": Vector3(-0.22 - 0.04 * absf(sin(s * 8.0)), 0.03 * sin(s * 3.0), 0)}
+		"aplaudir":
+			return {"D": Vector3(0.10 + 0.07 * sin(s * 19.0), -0.13, 0.42), "cabeca": Vector3(0.01 * sin(s * 19.0), 0, 0.02 * sin(s * 6.0))}
+		"rezar":
+			return {"D": Vector3(0.02, -0.12, 0.38), "cabeca": Vector3(-0.20 - 0.05 * sin(s * 3.4), 0, 0)}
+		"dancar":
+			return {"D": Vector3(0.24 + 0.05 * sin(s * 7.5), 0.02 + 0.10 * sin(s * 7.5), 0.44), "cabeca": Vector3(0.02 * sin(s * 15.0), 0.10 * sin(s * 7.5), 0.09 * sin(s * 7.5))}
 	return {}

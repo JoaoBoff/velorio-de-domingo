@@ -16,7 +16,7 @@ func _init(qual: String, letra := "") -> void:
 	custom_minimum_size = Vector2(50, 50)
 	size_flags_vertical = SIZE_SHRINK_CENTER
 	focus_mode = FOCUS_NONE
-	tooltip_text = {"som": "Som e voz", "microfone": "Microfone", "gestos": "Gestos"}[qual]
+	tooltip_text = {"som": "Som e voz", "microfone": "Microfone", "gestos": "Gestos", "camera": "Trocar a câmera"}[qual]
 	vestir("creme")
 
 
@@ -68,6 +68,15 @@ func _draw() -> void:
 			if Voz.no and _mudo():
 				draw_line(c + Vector2(-12, -11), c + Vector2(13, 14), PAPEL, 6.0, true)
 				draw_line(c + Vector2(-12, -11), c + Vector2(13, 14), Color("c1362c"), 3.5, true)
+		"camera":
+			# Um olho.
+			c += Vector2(0, 1)
+			var p := PackedVector2Array()
+			for i in 25:
+				var a := PI * i / 12.0
+				p.append(c + Vector2(-cos(a) * 15.0, -signf(sin(a)) * pow(absf(sin(a)), 1.2) * 9.5))
+			draw_polyline(p, cor, 3.0, true)
+			draw_circle(c, 5.0, cor, true, -1.0, true)
 		"gestos":
 			# Uma mão aberta.
 			c += Vector2(1, 3)

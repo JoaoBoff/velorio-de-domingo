@@ -22,4 +22,4 @@ Todas as gravações de `fontes/` são CC0 1.0 (domínio público): dá para usa
 
 ## Música
 
-`musica.py` escreve as três músicas nota por nota e grava em `jogo/musicas`. O tema é a Marcha Fúnebre de Chopin (Sonata nº 2, 1839), em domínio público, com arranjo e parte do meio feitos para o jogo: banda de circo, samba de boteco e órgão de capela. Os instrumentos são do FluidR3 GM, de Frank Wen, com licença MIT, tocados pelo FluidSynth.
+`musica.py` escreve as quatro músicas nota por nota e grava em `jogo/musicas`. O tema é a Marcha Fúnebre de Chopin (Sonata nº 2, 1839), em domínio público, com arranjo e parte do meio feitos para o jogo: banda de circo, samba de boteco e órgão de capela. A do menu é uma valsa de caixinha de música, composta para o jogo. Os instrumentos são do FluidR3 GM, de Frank Wen, com licença MIT, tocados pelo FluidSynth.

@@ -12,6 +12,8 @@ uniform vec3 cor_brilho : source_color = vec3(1.0);
 uniform bool reflete = false;
 uniform float venceu = 0.0;
 uniform float apagado = 0.0;
+// Perto dos olhos a carta tem de ser lida: as cores são as dela, sem a luz da mesa.
+uniform float na_mao = 0.0;
 varying vec3 mundo;
 
 void vertex() {
@@ -36,8 +38,10 @@ void fragment() {
 	ALPHA = c.a;
 	EMISSION = vec3(1.0, 0.72, 0.18) * c.rgb * venceu;
 	if (reflete) EMISSION += cor_brilho * faixa(UV, varrer(TIME)) * texture(mascara, UV).a * 0.6 * (1.0 - apagado);
+	EMISSION = mix(EMISSION, c.rgb / 0.70 * (1.0 - 0.6 * apagado), na_mao);
+	ALBEDO *= 1.0 - na_mao;
 	ROUGHNESS = 1.0;
-	SPECULAR = 0.1;
+	SPECULAR = 0.1 * (1.0 - na_mao);
 	facho = luz_do_facho(mundo);
 }
 

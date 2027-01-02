@@ -743,6 +743,16 @@ def sino():
         ellipsoid('botao', (0, 0, .375), (.05, .05, .03), MAT['vermelho'], seg=12, rings=8)
 
 
+def dedo():
+    """O indicador esticado de quem aponta. Encaixa na mão fechada do kit, sem mexer nela: nasce na origem e vai para -Y.
+    A pele é clara e neutra, e o jogo tinge com a cor de cada boneco."""
+    mat = pele('#d9a27c', .5)
+    with parte('raiz', 420, dens=1.3):
+        h = sculpt('dedo', [tube('dedo', [V((0, .06, 0)), V((0, -.10, .012)), V((0, -.21, .006)), V((0, -.30, -.012))], [.050, .049, .043, .036], mat, seg=14)], mat, voxel=.0095, smooth=2)
+        carve(h, 26, .012, seed=61)
+        remesh(h, .008, 1, .35)
+
+
 def rosa():
     """A rosa da Dona Perpétua, com cabo, para a plateia jogar."""
     petala = tinta('rosa', '#c81e30', .45)
@@ -820,7 +830,7 @@ def tintas(res=2048):
 CENARIO = {'roleta': (roleta, 2048), 'roda': (roda, 1024), 'podio': (podio, 2048), 'bar': (bar, 2048), 'altar': (altar, 2048),
            'tenda': (tenda, 2048), 'letreiro': (letreiro, 2048), 'cerca_circo': (cerca_circo, 1024), 'cerca_boteco': (cerca_boteco, 1024),
            'cerca_capela': (cerca_capela, 1024), 'chao_circo': (chao_circo, 1024), 'chao_boteco': (chao_boteco, 1024), 'chao_capela': (chao_capela, 1024),
-           'tomate': (tomate, 512), 'rosa': (rosa, 512), 'sino': (sino, 512), 'respingo': (respingo, 512)}
+           'tomate': (tomate, 512), 'rosa': (rosa, 512), 'sino': (sino, 512), 'dedo': (dedo, 256), 'respingo': (respingo, 512)}
 
 if __name__ == '__main__':
     os.makedirs(os.path.join(AQUI, 'glb'), exist_ok=True)

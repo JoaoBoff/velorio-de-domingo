@@ -76,6 +76,21 @@ test('gestos: a mesa toda vê, um de cada vez', { timeout: 5_000 }, async () => 
   srv.encerrar();
 });
 
+test('apontar: a mesa vê para quem ou para onde, sem excesso e sem lixo', { timeout: 5_000 }, async () => {
+  const { srv, gente: [a, b] } = await mesaDe(2);
+  a.mandar({ t: 'apontar', para: 99 });
+  a.mandar({ t: 'apontar', x: 1e9, y: 0, z: 0 });
+  a.mandar({ t: 'apontar', para: 2 });
+  a.mandar({ t: 'apontar', x: 1, y: 1, z: 1 });
+  a.mandar({ t: 'apontar', fim: true });
+  await b.esperar((m) => m.fim);
+  a.mandar({ t: 'apontar', x: 1.234, y: 0.5, z: -3 });
+  await b.esperar((m) => m.x);
+  assert.deepEqual(b.msgs.filter((m) => m.t === 'apontar'), [
+    { t: 'apontar', de: 1, para: 2 }, { t: 'apontar', de: 1, fim: true }, { t: 'apontar', de: 1, x: 1.23, y: 0.5, z: -3 }]);
+  srv.encerrar();
+});
+
 test('oficina: só quem criou a sala põe o baralho, ele entra na partida e a foto é pedida', () => {
   const s = new Sala('TEST', BARALHOS);
   for (const n of ['a', 'b', 'c']) s.entrar(n);

@@ -150,6 +150,9 @@ func _ready() -> void:
 	camera.near = 0.1
 	camera.far = 30.0
 	add_child(camera)
+	eu = PrimeiraPessoa.new()
+	eu.mesa = self
+	add_child(eu)
 	ajustar(false)
 
 
@@ -831,6 +834,7 @@ func olhar(vista: String) -> void:
 	_objetos.visible = vista != "editor" and not _no_podio
 	for id in _pessoas:
 		_pessoas[id].no.visible = vista != "editor" and not _pessoas[id].fora
+	eu.visible = vista != "editor"
 	_letreiro.visible = vista == "inicio" or vista == "sala" and not _retrato
 	_para = _vistas[vista]
 	_passo = 0.0
@@ -859,12 +863,17 @@ func _process(delta: float) -> void:
 	if _vista == "":
 		return
 	_passo = minf(1.0, _passo + delta / 1.3)
+	eu.antes_da_camera(delta)
+	var minha := _vista == "jogo" and eu.boneco != null
+	if minha:
+		_para = eu.vista()
+	var olhos := minha and eu.ligada
 	var v := _agora()
-	var balanco := Vector3(sin(_tempo * 0.21) * 0.035, sin(_tempo * 0.17) * 0.02, 0) * (0.0 if _vista == "editor" else 1.0)
+	var balanco := Vector3(sin(_tempo * 0.21) * 0.035, sin(_tempo * 0.17) * 0.02, 0) * (0.0 if _vista == "editor" or olhos else 1.0)
 	# Quem ganha puxa o olhar: a câmera chega perto e o resto do circo escurece.
 	_holofote = move_toward(_holofote, 1.0 if _rodando or _vencedor != null and _pessoas.has(_vencedor) else 0.0, delta / 0.7)
 	var foco := smoothstep(0.0, 1.0, _holofote)
-	camera.look_at_from_position(v[0].lerp(_foco, 0.08 * foco) + balanco, v[1].lerp(_foco, 0.17 * foco))
+	camera.look_at_from_position(v[0].lerp(_foco, 0.0 if olhos else 0.08 * foco) + balanco, v[1].lerp(_foco, 0.17 * foco))
 	camera.fov = v[2]
 	_sol.light_energy = lerpf(1.0, 0.45, foco) * 2.4 / PI
 	_canhao.light_energy = 3.2 * foco
@@ -874,7 +883,8 @@ func _process(delta: float) -> void:
 	# No celular com a mesa cheia, a cena desce para as plaquinhas caberem.
 	var cheia := _retrato and _vista == "jogo" and _pessoas.size() > 6
 	_descida = lerpf(_descida, 0.19 if cheia else 0.0, 1.0 - exp(-3.0 * delta))
-	camera.v_offset = v[3].y + _descida
+	camera.v_offset = v[3].y + (_descida if not minha else 0.0)
+	eu.depois_da_camera(delta)
 	_objetos.get_node("Vela/Fogo").scale = Vector3(1.0, 1.0 + 0.12 * sin(_tempo * 9.0) + 0.08 * sin(_tempo * 13.7), 1.0)
 	_festa = maxf(0.0, _festa - delta / 3.0)
 	for m in _gente:
@@ -907,6 +917,13 @@ func _cortar(delta: float) -> void:
 func _espiar() -> void:
 	for id in _pessoas:
 		var p: Dictionary = _pessoas[id]
+		if p.mira != null:
+			# Quem aponta olha para onde aponta. Se a conexão cair no meio, o braço desce sozinho.
+			if Time.get_ticks_msec() > p.ate:
+				apontar(id, {"fim": true})
+			else:
+				p.no.olhar = _direcao(p.no, p.mira)
+				continue
 		if p.encara != Vector2.ZERO:
 			p.no.olhar = p.encara
 			continue
@@ -919,10 +936,35 @@ func _espiar() -> void:
 		p.no.olhar = Vector2(sin(floorf(t * 0.4) * 12.9) * 0.55 * espia, lerpf(-0.14, 0.0, espia))
 
 
-## O gesto que alguém da mesa pediu. Quem joga neste aparelho é a câmera, e só vê o dos outros.
+## O gesto que alguém da mesa pediu.
 func gesticular(id: int, qual: int) -> void:
 	if _pessoas.has(id):
 		_pessoas[id].no.gesticular(qual, _tremer)
+	elif eu.boneco and id == _meu_id:
+		eu.gesticular(qual, _tremer)
+
+
+## Alguém da mesa apontou. m: {"para": id}, {"x", "y", "z"} a partir do banco dele, ou {"fim"}.
+func apontar(id: int, m: Dictionary) -> void:
+	if not _pessoas.has(id):
+		return
+	var p: Dictionary = _pessoas[id]
+	if m.get("fim", false):
+		p.no.apontar(null)
+		p.mira = null
+		return
+	var onde := Vector3(float(m.get("x", 0)), float(m.get("y", 0)), float(m.get("z", 0)))
+	if m.has("para"):
+		var quem := int(m.para)
+		if _pessoas.has(quem):
+			onde = _pessoas[quem].no.position + Vector3(0, 1.1, 0)
+		else:
+			onde = camera.global_position if eu.dentro() or not eu.boneco else eu.boneco.position + Vector3(0, 1.1, 0)
+	else:
+		onde = p.no.transform * onde
+	p.mira = onde
+	p.ate = Time.get_ticks_msec() + 1600
+	p.no.apontar(onde)
 
 
 ## Quem está demorando vira assunto: primeiro a mesa encara, depois começa a bater.
@@ -1129,7 +1171,7 @@ func _nova_pessoa(_id: Variant, angulo: float, figura: int) -> Dictionary:
 	b.transform = _assento(angulo)
 	b.visible = _objetos.visible
 	add_child(b)
-	return {"no": b, "angulo": angulo, "jogadas": [], "olhar": Vector2.ZERO, "encara": Vector2.ZERO, "fora": false}
+	return {"no": b, "angulo": angulo, "jogadas": [], "olhar": Vector2.ZERO, "encara": Vector2.ZERO, "fora": false, "mira": null, "ate": 0}
 
 
 ## figuras: id -> número do boneco. Quem troca de boneco levanta e senta outro no lugar.
@@ -1140,8 +1182,10 @@ func _sentar(lista: Array, figuras: Dictionary) -> void:
 				c.queue_free()
 			_pessoas[id].no.queue_free()
 			_pessoas.erase(id)
+	# Visto dos olhos de quem joga, os outros ficam mais juntos, para caber na tela.
+	var arco := clampf(lista.size() * 31.0, 120.0, 244.0) if eu.boneco else 244.0
 	for i in lista.size():
-		var a := deg_to_rad(lerpf(58.0, 302.0, (i + 0.5) / lista.size()))
+		var a := deg_to_rad(180.0 + arco * ((i + 0.5) / lista.size() - 0.5))
 		if not _pessoas.has(lista[i]):
 			_pessoas[lista[i]] = _nova_pessoa(lista[i], a, figuras[lista[i]])
 		elif not _no_podio and not is_equal_approx(_pessoas[lista[i]].angulo, a):
@@ -1154,6 +1198,14 @@ func de_fora(id: Variant) -> bool:
 	return _pessoas.has(id) and _pessoas[id].fora
 
 
+## Se a cabeça de alguém está na tela. Em primeira pessoa dá para olhar para outro lado.
+func a_vista(id: Variant) -> bool:
+	if not eu.boneco or not _pessoas.has(id):
+		return true
+	var p: Vector3 = _pessoas[id].no.global_position + Vector3(0, 1.1, 0)
+	return not camera.is_position_behind(p) and get_viewport().get_visible_rect().grow(70).has_point(camera.unproject_position(p))
+
+
 ## Ponto na tela logo acima da cabeça de alguém.
 func acima_de(id: Variant) -> Vector2:
 	var p: Dictionary = _pessoas.get(id, {})
@@ -1164,6 +1216,7 @@ func acima_de(id: Variant) -> Vector2:
 
 ## Mesa de enfeite para a tela inicial.
 func enfeitar() -> void:
+	eu.sentar(-1)
 	por_cenario("circo")
 	_limpar_rodada()
 	_rodada = -1
@@ -1173,8 +1226,11 @@ func enfeitar() -> void:
 		_pessoas[id].no.segurar(MAO)
 
 
+## Quem joga neste aparelho.
+var eu: PrimeiraPessoa
 ## Na tela de palco ninguém joga deste lado da mesa.
 var _so_olha := false
+var _meu_id := -1
 
 
 ## O juiz bateu no sino: ele pula na mesa e quem falta leva um susto.
@@ -1205,14 +1261,17 @@ func _por_sino(e: Dictionary) -> void:
 func mostrar(e: Dictionary, prazo := 0) -> void:
 	por_cenario(e.config.get("cenario", "circo"))
 	var ids: Array = e.jogadores.map(func(j: Dictionary) -> int: return int(j.id))
-	var eu := ids.find(int(e.eu))
+	var meu := ids.find(int(e.eu))
+	_meu_id = int(e.eu)
 	var figuras := {}
 	for j in e.jogadores:
 		figuras[int(j.id)] = int(j.figura)
-	# Na sala e no pódio a pessoa se vê. Na partida, ela é a câmera.
-	_so_olha = eu < 0
+	# Na sala e no pódio a pessoa está entre os outros. Na partida, a câmera é dela.
+	_so_olha = meu < 0
+	var jogando: bool = meu >= 0 and e.fase != "lobby" and not _no_podio
+	eu.sentar(figuras[_meu_id] if jogando else -1)
 	# A tela de palco vê todo mundo.
-	_sentar(ids.slice(eu + 1) + ids.slice(0, eu) if eu >= 0 and e.fase != "lobby" and not _no_podio else ids, figuras)
+	_sentar(ids.slice(meu + 1) + ids.slice(0, meu) if jogando else ids, figuras)
 	if _no_podio:
 		var ordem := ids.duplicate()
 		var pontos := {}
@@ -1259,9 +1318,10 @@ func mostrar(e: Dictionary, prazo := 0) -> void:
 	for j in e.jogadores:
 		var id := int(j.id)
 		var n := int(e.lacunas) if j.jogou else 0
-		if id == int(e.eu):
+		if id == _meu_id:
+			eu.boneco.segurar(0 if e.juiz != null and id == int(e.juiz) else MAO - n)
 			if n > 0 and not aberto and _minhas_jogadas.is_empty():
-				_minhas_jogadas.assign(_jogar(n, 0.0, camera.global_position + Vector3(0, -1.0, -1.0)))
+				_minhas_jogadas.assign(_jogar(n, 0.0, eu.lugar_da_mao()))
 			continue
 		var p: Dictionary = _pessoas[id]
 		p.no.apagar(not j.online)
@@ -1276,8 +1336,7 @@ func mostrar(e: Dictionary, prazo := 0) -> void:
 
 ## Cartas indo de cada mão para a mão de quem está à esquerda.
 func _passar(quantas: int) -> void:
-	var minha := camera.global_position + Vector3(0, -1.0, -1.0)
-	var maos := [] if _so_olha else [minha]
+	var maos := [] if _so_olha else [eu.lugar_da_mao()]
 	var ids := _pessoas.keys()
 	ids.sort_custom(func(a: Variant, b: Variant) -> bool: return _pessoas[a].angulo < _pessoas[b].angulo)
 	for id in ids:
@@ -1478,6 +1537,8 @@ func _olhares(e: Dictionary) -> void:
 				0: _pessoas[id].no.tocar("rindo")
 				1: _pessoas[id].no.tocar("perdeu")
 				2: _pessoas[id].no.bater(_tremer)
+	if eu.boneco:
+		eu.boneco.tocar("venceu" if vencedores.has(_meu_id) else "perdeu" if hash([_meu_id, int(e.rodada)]) % 3 == 1 else "rindo")
 	for v in vencedores:
 		var onde := Vector3(0, 1.5, _raio.y * 0.5)
 		if _pessoas.has(v):
@@ -1540,3 +1601,4 @@ func atualizar_faces() -> void:
 	for i in 3:
 		await get_tree().process_frame
 	_atlas.render_target_update_mode = SubViewport.UPDATE_ONCE
+	eu.atualizar_faces()

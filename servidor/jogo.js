@@ -48,6 +48,7 @@ const SEM_JUIZ = ['mesa', 'sorteio'];
 const NOMES_ROBOS = ['Tia Neide', 'Robson', 'Dona Marlene', 'Juninho', 'Seu Osvaldo', 'Creuza', 'Cleiton', 'Vó Dirce', 'Genival'];
 export const GESTOS = ['acenar', 'rir', 'bater', 'apontar', 'chorar', 'aplaudir', 'rezar', 'dancar']; // na ordem de jogo/gestos.gd
 const ESPERA_GESTO = 900;
+const ESPERA_APONTAR = 50; // ms entre uma direção e a próxima
 const EM_RODADA = ['passando', 'jogando', 'revelando', 'julgando', 'votando'];
 
 export class ErroDeJogo extends Error {}
@@ -163,10 +164,15 @@ export class Sala {
     for (let k = 0; k < FIGURAS; k++) if (!usadas.has((pedida + k) % FIGURAS)) return (pedida + k) % FIGURAS;
   }
 
-  trocarFigura(id) {
+  trocarFigura(id, qual) {
     const j = this.achar(id);
     if (this.fase !== 'lobby') falha('Dá pra trocar de boneco só antes de começar.');
-    j.figura = this.figuraLivre((j.figura + 1) % FIGURAS) ?? j.figura;
+    if (!Number.isInteger(qual) || qual < 0 || qual >= FIGURAS) falha('Esse boneco não existe.');
+    const outro = this.jogadores.find((x) => x !== j && x.figura === qual);
+    if (outro && !outro.robo) falha(`${outro.nome} já está com esse boneco.`);
+    // Robô não escolhe: ele cede o lugar e fica com o boneco que a pessoa largou.
+    if (outro) outro.figura = j.figura;
+    j.figura = qual;
   }
 
   sentar(base, figura) {
@@ -223,6 +229,29 @@ export class Sala {
     if (!GESTOS[n] || Date.now() - (j.gesticulou ?? 0) < ESPERA_GESTO) return false;
     j.gesticulou = Date.now();
     return true;
+  }
+
+  // Para onde alguém aponta: uma pessoa, ou um ponto a partir do banco de quem aponta. Devolve null se não vale.
+  apontar(id, m) {
+    const j = this.achar(id);
+    if (m.fim) {
+      if (!j.apontou) return null;
+      j.apontou = 0;
+      return { fim: true };
+    }
+    if (Date.now() - (j.apontou ?? 0) < ESPERA_APONTAR) return null;
+    let onde;
+    if (Number.isInteger(m.para)) {
+      if (m.para === id || !this.achar(m.para)) return null;
+      onde = { para: m.para };
+    } else {
+      const p = [m.x, m.y, m.z];
+      if (!p.every((v) => Number.isFinite(v) && Math.abs(v) <= 12)) return null;
+      const [x, y, z] = p.map((v) => Math.round(v * 100) / 100);
+      onde = { x, y, z };
+    }
+    j.apontou = Date.now();
+    return onde;
   }
 
   desconectar(id) {

@@ -20,6 +20,8 @@ São 13, do pacote Mamulengo, com o banco e a mesa. Os modelos ficam em `jogo/bo
 - `teatro.gd` é a luz do guia.
 - No navegador cada boneco é baixado só quando senta à mesa, de `servidor/public/bonecos`.
 
+Cada um escolhe o seu no painel com os 13 retratos (`painel_bonecos.gd`), antes de entrar ou na sala. Os retratos ficam em `jogo/retratos` e saem de `arte/retratos.gd`, com os modelos do jogo.
+
 A mesa de teste (`arte/mamulengo/modelos/jogo/mesa.html`) procura os modelos numa pasta `glb` ao lado dela: copia `jogo/bonecos` para lá antes de abrir.
 
 Para criar outro, segue `arte/mamulengo/modelos/jogo/LEIAME.md`, põe o `.glb` em `jogo/bonecos` com o mesmo importador dos outros (`importar.gd`; copia o `.import` de um deles), acrescenta no fim de `TODAS`, aumenta `FIGURAS` em `servidor/jogo.js` e inclui o arquivo em `exclude_filter`, no `export_presets.cfg`.
@@ -122,13 +124,21 @@ O chat e o login estão em `servidor/twitch.js`, e as regras em `servidor/platei
 
 ## Voz
 
-Os três botões no canto da cena são o microfone, os gestos e o som. Para falar, segura **V** ou o botão do microfone. Em **Som e voz** dá para deixar o microfone sempre aberto (o silêncio não é mandado) ou desligado, trocar de microfone, mudar o volume dele, se ouvir antes, e escolher o volume de cada pessoa da mesa, de 0 a 200%. Tudo fica guardado no aparelho.
+Os botões no canto da cena são o microfone, os gestos e o som. Para falar, segura **V** ou o botão do microfone. Em **Som e voz** dá para deixar o microfone sempre aberto (o silêncio não é mandado) ou desligado, trocar de microfone, mudar o volume dele, se ouvir antes, e escolher o volume de cada pessoa da mesa, de 0 a 200%. Tudo fica guardado no aparelho.
 
 O som vai em Opus por uma conexão própria, `/voz`, e o servidor só repassa: não ouve nem guarda (`servidor/voz.js`). No navegador quem trabalha é `jogo/voz_web.gd`, com o cancelamento de eco e de ruído do próprio navegador, fora da linha do desenho. No PC é `jogo/voz.gd` com `nativo/src/voz.rs` (RNNoise), que não cancela eco: com o microfone aberto, fone de ouvido. O navegador só libera o microfone em **https** ou em `localhost`.
 
+## Primeira pessoa
+
+Na partida a câmera fica nos olhos do teu boneco: ele segura as cartas com a mão esquerda, aponta com a direita, e o corpo aparece olhando para baixo. **C**, ou o botão do olho, vai para a terceira pessoa e volta; a câmera nunca troca sozinha. Arrastar com o botão direito, ou com o dedo na cena, olha em volta.
+
+- `jogo/primeira_pessoa.gd` cuida da câmera e do boneco de quem joga. Altura dos olhos, abertura, limites do olhar e distância da terceira pessoa são as constantes do começo do arquivo.
+- As cartas da mão são peças 3D postas no lugar dos botões da tela, que continuam recebendo o toque (`_mover_mao`, em `main.gd`).
+- `jogo/olhar.gd` dobra ombro e cotovelo para a mão chegar num ponto. O dedo indicador (`dedo.glb`) é uma peça à parte, com a cor da pele de cada boneco.
+
 ## Gestos
 
-Na sala e na partida, as teclas **1 a 8**, ou a tecla **G** e o botão da mão, fazem o boneco acenar, rir, bater na mesa, apontar, chorar, aplaudir, rezar ou dançar. A lista está em `jogo/gestos.gd`, na mesma ordem de `GESTOS` em `servidor/jogo.js`.
+Na sala e na partida, as teclas **1 a 8**, ou a tecla **G** e o botão da mão, fazem o boneco acenar, rir, bater na mesa, apontar, chorar, aplaudir, rezar ou dançar. Segurando o **4** o braço segue o mouse, e a mesa toda vê para quem ele aponta; no celular, escolhe Apontar e toca na pessoa. A lista está em `jogo/gestos.gd`, na mesma ordem de `GESTOS` em `servidor/jogo.js`.
 
 ## Ritmo da rodada
 
@@ -137,9 +147,9 @@ Na sala e na partida, as teclas **1 a 8**, ou a tecla **G** e o botão da mão, 
 
 ## Sons
 
-`jogo/som.gd` toca os arquivos de `jogo/sons`, que saem de `python3 arte/sons/fazer_sons.py`, e a música do cenário, de `jogo/musicas`, que sai de `python3 arte/sons/musica.py`. No navegador, só a música do cenário da partida é baixada. De onde veio cada som está em `arte/sons/CREDITOS.md`.
+`jogo/som.gd` toca os arquivos de `jogo/sons`, que saem de `python3 arte/sons/fazer_sons.py`, e a música do cenário, de `jogo/musicas`, que sai de `python3 arte/sons/musica.py`. Fora da sala toca a valsa do menu. No navegador, cada música só é baixada quando vai tocar. De onde veio cada som está em `arte/sons/CREDITOS.md`.
 
-Em **Som e voz** há volume geral, da música, dos efeitos e das vozes. A música abaixa sozinha quando alguém fala. Com a tela de palco aberta, o som sai dela, e os celulares ficam mudos até alguém ligar.
+Em **Som e voz** há volume geral, da música, dos efeitos e das vozes, todos em 100 de fábrica. O quanto cada um soa no 100 está em `MISTURA`, no `som.gd`. A música abaixa sozinha quando alguém fala. Com a tela de palco aberta, o som sai dela, e os celulares ficam mudos até alguém ligar.
 
 ## Cenários
 
