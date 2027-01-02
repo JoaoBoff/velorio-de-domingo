@@ -5,16 +5,18 @@ import zlib from 'node:zlib';
 import { createHash, randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { Sala, ErroDeJogo } from './jogo.js';
+import { Sala, ErroDeJogo, limpar } from './jogo.js';
 import { Fama } from './fama.js';
 import { BARALHOS } from './baralhos.js';
+import qrcode from 'qrcode-generator';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
-const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2' };
 const LETRAS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const MAX_SALAS = 300;
 const MAX_IMAGEM = 150 * 1024;
 const MAX_LADO = 1024;
+const LUGARES = 200; // quantas pessoas da plateia aparecem na arquibancada 3D
 const MAX_MEMORIA_IMAGENS = 256 * 1024 * 1024;
 
 // Lê largura e altura do cabeçalho do JPEG. Devolve null se não for um JPEG.
@@ -39,7 +41,7 @@ function carregarArquivos(pasta) {
     const corpo = fs.readFileSync(path.join(pasta, nome));
     mapa.set('/' + nome, {
       corpo,
-      gzip: ['.png', '.scn'].includes(ext) ? null : zlib.gzipSync(corpo, { level: 6 }),
+      gzip: ['.png', '.scn', '.webp', '.woff2'].includes(ext) ? null : zlib.gzipSync(corpo, { level: 6 }),
       tipo: TIPOS[ext] ?? 'application/octet-stream',
       etag: `"${createHash('sha256').update(corpo).digest('hex').slice(0, 20)}"`,
     });
@@ -47,9 +49,20 @@ function carregarArquivos(pasta) {
   return mapa;
 }
 
-export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, pausaRobo, folga = 1_000, pasta = path.join(AQUI, 'public'), arquivoFama = null } = {}) {
+// O endereço da plateia, com o QR code em linhas de 0 e 1, para o jogo desenhar.
+function convite(origem, codigo) {
+  const url = `${origem}/p/${codigo}`;
+  const qr = qrcode(0, 'M');
+  qr.addData(url);
+  qr.make();
+  const n = qr.getModuleCount();
+  return { url, qr: Array.from({ length: n }, (_, y) => Array.from({ length: n }, (_, x) => (qr.isDark(y, x) ? 1 : 0)).join('')) };
+}
+
+export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, pausaRobo, folga = 1_000, toleranciaPlateia = 60_000, paginas = path.join(AQUI, 'plateia'), pasta = path.join(AQUI, 'public'), arquivoFama = null } = {}) {
   const fama = new Fama(arquivoFama);
   const arquivos = carregarArquivos(pasta);
+  const daPlateia = carregarArquivos(paginas);
   const salas = new Map();
 
   const memoriaImagens = () => {
@@ -98,7 +111,10 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
       return res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': imagem.length, 'cache-control': 'private, max-age=86400, immutable', 'x-content-type-options': 'nosniff' }).end(imagem);
     }
     if (rota === '/saude') return res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
-    const a = arquivos.get(rota === '/' ? '/index.html' : rota);
+    // A página da plateia é leve e não carrega o jogo: /p/ABCD, com os arquivos em /plateia/.
+    const a = /^\/p\/[A-Za-z]{4}\/?$/.test(rota) ? daPlateia.get('/index.html')
+      : rota.startsWith('/plateia/') ? daPlateia.get(rota.slice('/plateia'.length))
+      : arquivos.get(rota === '/' ? '/index.html' : rota);
     if (!a || !['GET', 'HEAD'].includes(req.method)) return res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Não achei.');
     const cab = { 'content-type': a.tipo, etag: a.etag, 'cache-control': 'no-cache', vary: 'accept-encoding', 'x-content-type-options': 'nosniff' };
     if (req.headers['if-none-match'] === a.etag) return res.writeHead(304, cab).end();
@@ -113,16 +129,116 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
 
   function difundir(sala) {
     for (const [id, ws] of sala.conexoes) if (sala.achar(id)) enviar(ws, sala.estadoPara(id));
+    mostrarPalco(sala);
     clearTimeout(sala.relogio);
+    clearTimeout(sala.contagem);
+    if (sala.fase !== 'resultado') sala.fimDaPausa = 0;
     if (sala.fase === 'resultado') {
-      sala.relogio = setTimeout(() => { sala.proxima(); difundir(sala); }, pausaResultado).unref();
+      sala.fimDaPausa ||= Date.now() + Math.max(pausaResultado, sala.plateia.espera());
+      // Quando a votação da plateia acaba, o botão da próxima rodada abre.
+      if (sala.plateia.espera()) sala.contagem = setTimeout(() => difundir(sala), sala.plateia.espera() + 30).unref();
+      sala.relogio = setTimeout(() => { sala.proxima(); difundir(sala); }, Math.max(0, sala.fimDaPausa - Date.now())).unref();
     } else if (sala.emRodada() && sala.conexoes.size) {
       // A folga deixa chegar a jogada que o cliente manda quando o relógio dele zera.
       sala.relogio = setTimeout(() => { sala.esgotar(); difundir(sala); }, Math.max(0, sala.prazo + folga - Date.now())).unref();
     }
     chamarRobo(sala);
     clearTimeout(sala.faxina);
-    if (!sala.conexoes.size) sala.faxina = setTimeout(() => { clearTimeout(sala.relogio); clearTimeout(sala.robo); salas.delete(sala.codigo); }, vidaSalaVazia).unref();
+    if (!sala.conexoes.size) sala.faxina = setTimeout(() => { clearTimeout(sala.relogio); clearTimeout(sala.robo); clearTimeout(sala.contagem); salas.delete(sala.codigo); fecharPlateia(sala); }, vidaSalaVazia).unref();
+  }
+
+  // --- Plateia ---
+
+  const paraPlateia = (sala, msg) => {
+    if (!sala.assistindo.size) return;
+    const texto = JSON.stringify(msg);
+    for (const ws of sala.assistindo.values()) if (ws.readyState === 1) ws.send(texto);
+  };
+  const paraMesa = (sala, msg) => { for (const ws of sala.conexoes.values()) enviar(ws, msg); };
+  const mostrarPalco = (sala) => { if (sala.assistindo.size) paraPlateia(sala, sala.estadoPlateia()); };
+
+  const arquibancada = (sala) => ({
+    t: 'plateia', total: sala.plateia.total,
+    gente: [...sala.plateia.pessoas.values()].filter((p) => p.lugar < LUGARES).map((p) => [p.lugar, p.nome, p.vulto, p.roupa]),
+  });
+  const urna = (sala) => ({ t: 'urna', votos: sala.plateia.contarUrna(), favoritas: sala.plateia.favoritas.size });
+
+  // Com muita gente entrando, votando e vaiando, a mesa recebe um resumo de cada vez.
+  function resumir(sala, oque, espera, fazer) {
+    sala.resumos[oque] ??= setTimeout(() => { sala.resumos[oque] = null; if (salas.has(sala.codigo)) fazer(); }, espera).unref();
+  }
+  const contarGente = (sala) => resumir(sala, 'gente', 300, () => { paraMesa(sala, arquibancada(sala)); paraPlateia(sala, { t: 'total', total: sala.plateia.total }); });
+  const contarVotos = (sala) => resumir(sala, 'votos', 250, () => { paraMesa(sala, urna(sala)); paraPlateia(sala, urna(sala)); });
+
+  // Em quem o tomate e a flor caem: quem venceu, quem julga, ou alguém da mesa.
+  function alvo(sala) {
+    if (sala.vencedores.length) return sala.vencedores[randomInt(sala.vencedores.length)];
+    if (sala.fase === 'julgando') return sala.juiz;
+    return sala.jogadores[randomInt(sala.jogadores.length)]?.id ?? null;
+  }
+
+  function reagir(sala, pessoa, tipo) {
+    if (!sala.plateia.reagir(pessoa.id, tipo)) return;
+    sala.reacoes.push([pessoa.lugar, tipo, alvo(sala)]);
+    resumir(sala, 'reacoes', 200, () => {
+      // A mesa 3D não aguenta 500 tomates: passa uma amostra.
+      const lista = sala.reacoes.splice(0);
+      while (lista.length > 24) lista.splice(randomInt(lista.length), 1);
+      paraMesa(sala, { t: 'reacoes', lista });
+    });
+  }
+
+  function assistir(ws, m) {
+    const sala = salas.get(String(m.codigo ?? '').trim().toUpperCase());
+    if (!sala) return enviar(ws, { t: 'acabou' });
+    const conhecida = [...sala.plateia.pessoas.values()].some((p) => p.token === m.token && m.token);
+    if (!sala.config.plateia) throw new ErroDeJogo('Essa sala está com a plateia fechada.');
+    if (!conhecida && !limpar(m.nome, 16)) return enviar(ws, { t: 'nome' });
+    const p = sala.plateia.entrar(m.nome, m.token);
+    const outra = sala.assistindo.get(p.id);
+    ws.assiste = sala;
+    ws.pessoa = p;
+    sala.assistindo.set(p.id, ws);
+    if (outra && outra !== ws) { outra.assiste = outra.pessoa = null; outra.close(4000, 'aberto em outra aba'); }
+    enviar(ws, { t: 'sentou', codigo: sala.codigo, token: p.token, nome: p.nome, lugar: p.lugar, vulto: p.vulto, roupa: p.roupa });
+    enviar(ws, { ...sala.estadoPlateia(), meuVoto: sala.ordem.indexOf(sala.plateia.favoritas.get(p.id)), minhaRegra: sala.plateia.urna?.votos.get(p.id) ?? null });
+    enviar(ws, urna(sala));
+    contarGente(sala);
+  }
+
+  function levantar(ws, saiu) {
+    const { assiste: sala, pessoa } = ws;
+    if (!sala) return;
+    ws.assiste = ws.pessoa = null;
+    if (sala.assistindo.get(pessoa.id) !== ws) return;
+    sala.assistindo.delete(pessoa.id);
+    pessoa.online = false;
+    const ir = () => { if (!sala.assistindo.has(pessoa.id)) { sala.plateia.sair(pessoa.id); if (salas.has(sala.codigo)) contarGente(sala); } };
+    // A tela do celular apaga toda hora: o lugar fica guardado por um tempo.
+    if (saiu) ir(); else setTimeout(ir, toleranciaPlateia).unref();
+  }
+
+  function fecharPlateia(sala) {
+    for (const ws of sala.assistindo.values()) { ws.assiste = ws.pessoa = null; enviar(ws, { t: 'acabou' }); ws.close(1000); }
+    sala.assistindo.clear();
+    for (const id of [...sala.plateia.pessoas.keys()]) sala.plateia.sair(id);
+  }
+
+  function tratarPlateia(ws, m) {
+    const { assiste: sala, pessoa } = ws;
+    switch (m.t) {
+      case 'reagir': return reagir(sala, pessoa, m.tipo);
+      case 'favorita': sala.votarFavorita(pessoa.id, m.indice); return contarVotos(sala);
+      case 'regra': {
+        const esperando = sala.plateia.espera() > 0;
+        sala.plateia.votarRegra(pessoa.id, m.id);
+        contarVotos(sala);
+        if (esperando && !sala.plateia.espera()) difundir(sala); // foi o último voto que faltava
+        return;
+      }
+      case 'sair': return levantar(ws, true);
+      default:
+    }
   }
 
   // Um robô age por vez. Quem mexe na sala no meio da espera não faz o robô recomeçar a contar.
@@ -148,6 +264,9 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     do codigo = Array.from({ length: 4 }, () => LETRAS[randomInt(LETRAS.length)]).join(''); while (salas.has(codigo));
     const sala = new Sala(codigo, BARALHOS, fama);
     sala.conexoes = new Map();
+    sala.assistindo = new Map(); // id da pessoa da plateia -> conexão
+    sala.reacoes = [];
+    sala.resumos = {};
     if (tempoJogada !== undefined) sala.tempoJogada = tempoJogada;
     if (tempoRoleta !== undefined) sala.tempoRoleta = tempoRoleta;
     salas.set(codigo, sala);
@@ -174,10 +293,13 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     ws.id = jogador.id;
     sala.conexoes.set(jogador.id, ws);
     if (antiga && antiga !== ws) { antiga.sala = null; antiga.close(4000, 'aberto em outra aba'); }
-    enviar(ws, { t: 'entrou', codigo: sala.codigo, token: jogador.token });
+    enviar(ws, { t: 'entrou', codigo: sala.codigo, token: jogador.token, plateia: convite(ws.origem, sala.codigo) });
+    if (sala.plateia.total) enviar(ws, arquibancada(sala));
   }
 
   function tratar(ws, m) {
+    if (m.t === 'assistir' && !ws.sala) return assistir(ws, m);
+    if (ws.assiste) return tratarPlateia(ws, m);
     if (m.t === 'criar' || m.t === 'entrar' || m.t === 'voltar') {
       if (ws.sala) soltar(ws, true);
       const codigo = String(m.codigo ?? '').trim().toUpperCase();
@@ -205,7 +327,10 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
         if (ids.length) enviar(ws, { t: 'faltam', ids });
         break;
       }
-      case 'config': sala.configurar(id, m); break;
+      case 'config':
+        sala.configurar(id, m);
+        if (!sala.config.plateia && sala.plateia.total) { fecharPlateia(sala); contarGente(sala); }
+        break;
       case 'figura': sala.trocarFigura(id); break;
       case 'robo': if (m.tirar) sala.tirarRobo(id); else sala.porRobo(id); break;
       case 'iniciar': sala.iniciar(id); break;
@@ -221,12 +346,15 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     difundir(sala);
   }
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
+    // O navegador diz de que site a página veio: é o endereço que vai no QR code.
+    const { origin, host } = req.headers;
+    ws.origem = /^https?:\/\/[\w.\-[\]:]{1,120}$/.test(origin ?? '') ? origin : `http://${host}`;
     ws.vivo = true;
     ws.fichas = 30;
     ws.on('pong', () => { ws.vivo = true; });
     ws.on('error', () => {});
-    ws.on('close', () => soltar(ws, false));
+    ws.on('close', () => { soltar(ws, false); levantar(ws, false); });
     ws.on('message', (dados) => {
       if (--ws.fichas < 0) return ws.close(1008, 'devagar');
       let m;
@@ -250,7 +378,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
   servidor.on('close', () => {
     clearInterval(fichas); clearInterval(batida);
     fama.gravar();
-    for (const s of salas.values()) { clearTimeout(s.relogio); clearTimeout(s.robo); clearTimeout(s.faxina); }
+    for (const s of salas.values()) { clearTimeout(s.relogio); clearTimeout(s.robo); clearTimeout(s.faxina); clearTimeout(s.contagem); }
   });
   servidor.encerrar = () => { for (const ws of wss.clients) ws.terminate(); wss.close(); servidor.close(); fama.gravar(); };
   return servidor;

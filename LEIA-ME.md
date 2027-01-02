@@ -1,6 +1,6 @@
 # Velório de Domingo
 
-Jogo de cartas de humor pesado para 3 a 10 pessoas, no navegador (PC e celular).
+Jogo de cartas de humor pesado para 3 a 10 pessoas, no navegador (PC e celular), com plateia de até 500.
 
 - `jogo/`: cliente em Godot 4.8
 - `servidor/`: salas e regras em Node, e também entrega o jogo pronto (`servidor/public`)
@@ -70,15 +70,27 @@ No fim da partida a mesa dá lugar ao pódio, com os três primeiros, e às melh
 
 Quem já jogou encara quem está demorando depois de 40% do tempo e começa a bater na mesa depois de 62% (`_apressar`, em `jogo/mesa.gd`). Quando as respostas viram, alguns riem.
 
+## Plateia
+
+Quem assiste entra pelo QR code da sala (ou pelo botão **Plateia**), de graça e sem instalar nada. A página fica em `servidor/plateia`, pesa menos de 100 KB e não carrega o jogo 3D. O endereço é `/p/CÓDIGO`.
+
+- Entre uma rodada e outra, a plateia escolhe a **próxima regra** entre três (`abrirUrna`). O botão da próxima rodada espera até 8 segundos (`TEMPO_URNA`), ou até todo mundo votar. No empate, sorteio. Sem voto nenhum, a roleta sorteia como sempre.
+- Enquanto a mesa decide, ela vota na **favorita**, que ganha 1 ponto a mais. No empate, sorteio. O voto só aparece depois da escolha.
+- **Vaia, aplauso, risada, tomate e flor** aparecem na hora. O tomate e a flor vão em quem venceu, em quem está julgando ou em alguém da mesa.
+- Cada pessoa vira um vulto com nome na arquibancada (`jogo/arquibancada.gd`), até 200. Quem cai tem o lugar guardado por 1 minuto.
+- Quem criou a sala pode fechar a plateia em **Ajustes**.
+
+As regras estão em `servidor/plateia.js`.
+
 ## Cenários
 
 Quem cria a sala escolhe em **Ajustes** onde é o velório: no circo, no boteco ou na capela. Muda só o visual, e a arquibancada é a mesma nos três. A lista é `CENARIOS`, em `servidor/jogo.js` e em `jogo/mesa.gd`, na mesma ordem. Parede e teto estão em `parede.gdshader`, o piso em `palco.gdshader`, e o bar e o altar só são baixados quando o cenário é escolhido.
 
 ## Peças de cenário
 
-A roleta, o pódio, o bar e o altar saem de `arte/mamulengo/modelos/jogo/cenario.py`, com o mesmo kit dos bonecos. Para refazer, com o Blender 5.3 ou `pip install bpy==5.3.1`:
+A roleta, o pódio, o bar, o altar, o tomate e a rosa saem de `arte/mamulengo/modelos/jogo/cenario.py`, com o mesmo kit dos bonecos. Para refazer, com o Blender 5.3 ou `pip install bpy==5.3.1`:
 
-    python cenario.py -- roleta roda podio bar altar tintas
+    python cenario.py -- roleta roda podio bar altar tomate rosa respingo tintas
 
 ## Cartas raras, únicas e lendárias
 

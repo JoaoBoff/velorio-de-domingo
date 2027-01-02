@@ -16,6 +16,8 @@ const FONTE := preload("res://fontes/sansita.woff2")
 var regras: Array
 var sorteada := 0
 var mesa: Mesa
+## A regra saiu do voto da plateia.
+var votada := false
 var _parou := false
 var _giro: Tween
 var _texto: VBoxContainer
@@ -23,7 +25,8 @@ var _nome: Label
 var _detalhe: Label
 
 
-func _init(lista: Array, id: String, cena: Mesa) -> void:
+func _init(lista: Array, id: String, cena: Mesa, da_plateia := false) -> void:
+	votada = da_plateia
 	regras = lista
 	mesa = cena
 	for i in regras.size():
@@ -38,7 +41,7 @@ func _ready() -> void:
 	_texto.mouse_filter = MOUSE_FILTER_IGNORE
 	_texto.add_theme_constant_override("separation", 2)
 	add_child(_texto)
-	_nome = _rotulo("Que regra vai ser?", 34, CERVEJA)
+	_nome = _rotulo("A plateia escolheu..." if votada else "Que regra vai ser?", 34, CERVEJA)
 	_nome.add_theme_font_override("font", FONTE)
 	_detalhe = _rotulo(" ", 20, PAPEL)
 	resized.connect(_arrumar)
