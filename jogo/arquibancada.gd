@@ -181,6 +181,7 @@ func jogar(l: int, tipo: String, ate: Vector3, normal: Vector3, quem: Node3D, ao
 		_objetos.pop_front().queue_free()
 	var de := _levantar(l) + Vector3(0, 0.95, 0)
 	var flor := tipo == "flor"
+	Som.tocar("voo", 0.35, 0.15)
 	var o: Node3D = (ROSA if flor else TOMATE).instantiate()
 	o.scale = Vector3.ONE * (1.35 if flor else 1.0)
 	add_child(o)
@@ -195,6 +196,7 @@ func jogar(l: int, tipo: String, ate: Vector3, normal: Vector3, quem: Node3D, ao
 	t.tween_callback(func() -> void:
 		if ao_bater.is_valid():
 			ao_bater.call()
+		Som.tocar(tipo, 0.8 if not flor else 0.5, 0.1)
 		if not flor:
 			_respingar(ate, normal, quem if is_instance_valid(quem) else null)
 			o.queue_free()

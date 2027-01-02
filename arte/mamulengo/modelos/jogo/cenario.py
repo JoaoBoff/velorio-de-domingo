@@ -383,6 +383,21 @@ def tomate():
         cyl('talo', (0, 0, .24), (.03, .01, .37), .028, .022, mat=verde, seg=7, bevel=0)
 
 
+def sino():
+    """Sino de mesa do juiz: base de madeira, campânula dourada e o botão de bater. Apoia no chão (z = 0)."""
+    with parte('raiz', 620):
+        base = cyl('base', (0, 0, 0), (0, 0, .07), .30, .27, mat=MAT['vermelho'], seg=20, bevel=.015)
+        carve(base, 26, .012, seed=41)
+        cyl('friso', (0, 0, .07), (0, 0, .095), .255, .25, mat=MAT['creme'], seg=20, bevel=.006)
+    with parte('raiz', 620):
+        perfil = [(.235, .10), (.245, .115), (.225, .17), (.185, .235), (.115, .285), (.03, .305)]
+        for (r0, z0), (r1, z1) in zip(perfil, perfil[1:]):
+            cyl('campanula', (0, 0, z0), (0, 0, z1), r0, r1, mat=MAT['ouro'], seg=24, bevel=0)
+    with parte('raiz', 150):
+        cyl('haste', (0, 0, .29), (0, 0, .36), .022, .022, mat=MAT['ouro'], seg=8, bevel=0)
+        ellipsoid('botao', (0, 0, .375), (.05, .05, .03), MAT['vermelho'], seg=12, rings=8)
+
+
 def rosa():
     """A rosa da Dona Perpétua, com cabo, para a plateia jogar."""
     petala = tinta('rosa', '#c81e30', .45)
@@ -458,7 +473,7 @@ def tintas(res=2048):
 
 
 CENARIO = {'roleta': (roleta, 2048), 'roda': (roda, 1024), 'podio': (podio, 2048), 'bar': (bar, 2048), 'altar': (altar, 2048),
-           'tomate': (tomate, 512), 'rosa': (rosa, 512), 'respingo': (respingo, 512)}
+           'tomate': (tomate, 512), 'rosa': (rosa, 512), 'sino': (sino, 512), 'respingo': (respingo, 512)}
 
 if __name__ == '__main__':
     os.makedirs(os.path.join(AQUI, 'glb'), exist_ok=True)

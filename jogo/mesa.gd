@@ -14,6 +14,8 @@ const CARTA := preload("res://sombreadores/carta.gdshader")
 const FACHO := preload("res://sombreadores/facho.gdshader")
 
 ## Altura da toalha no modelo da mesa do pacote, já na escala do jogo.
+const SINO := preload("res://bonecos/sino.glb")
+const TAM_SINO := 1.3
 const TAMPO := (Boneco.ASSENTO + 0.1296) * Boneco.ESCALA
 const CARTA_L := 0.15
 const CARTA_A := 0.21
@@ -39,6 +41,7 @@ var fazer_face := Callable()
 var fonte_letreiro: Font
 ## Enquadramentos: [posição, alvo, abertura, deslocamento].
 var _vistas := {}
+var _sino: Node3D
 var _vista := ""
 var _retrato := false
 ## Até onde vai a toalha.
@@ -201,6 +204,10 @@ func _montar_circo() -> void:
 	_monte = _empilhar(_verso)
 	_monte_perguntas = _empilhar(_verso_pergunta)
 	_vela()
+	_sino = SINO.instantiate()
+	_sino.scale = Vector3.ONE * TAM_SINO
+	_sino.visible = false
+	_objetos.add_child(_sino)
 
 	_petalas = CPUParticles3D.new()
 	_petalas.mesh = _petala()
@@ -818,6 +825,7 @@ func _direcao(b: Boneco, alvo: Vector3, maximo := 0.8) -> Vector2:
 func _tremer() -> void:
 	var t := create_tween()
 	t.tween_property(_objetos, "position:y", 0.022, 0.05).set_ease(Tween.EASE_OUT)
+	Som.tocar("pancada", 0.45, 0.08)
 	t.tween_property(_objetos, "position:y", 0.0, 0.10).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
 
 
@@ -825,6 +833,13 @@ func _tremer() -> void:
 
 ## lista: [[lugar, tipo, id de quem leva o tomate ou a flor], ...]
 func reagir(lista: Array) -> void:
+	# Pouca gente soa como pouca gente; muita, como a lona inteira.
+	for tipo in ["vaia", "riso", "aplauso"]:
+		var n := lista.filter(func(r: Array) -> bool: return r[1] == tipo).size()
+		if n >= 5:
+			Som.tocar(tipo + "_geral", 0.9)
+		for i in mini(n, 3) if n < 5 else 0:
+			Som.tocar(tipo, 0.6, 0.12, i * 0.16)
 	for r in lista:
 		var tipo: String = r[1]
 		# Espalha no tempo o que chegou junto.
@@ -1031,6 +1046,30 @@ func enfeitar() -> void:
 var _so_olha := false
 
 
+## O juiz bateu no sino: ele pula na mesa e quem falta leva um susto.
+func tocar_sino(para: Array) -> void:
+	var t := _sino.create_tween()
+	for i in 2:
+		t.tween_property(_sino, "scale", Vector3(1.12, 0.82, 1.12) * TAM_SINO, 0.05)
+		t.tween_property(_sino, "scale", Vector3.ONE * TAM_SINO, 0.10).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	for x in para:
+		if _pessoas.has(int(x)):
+			var b: Boneco = _pessoas[int(x)].no
+			var y := _assento(_pessoas[int(x)].angulo).origin.y
+			var s := b.create_tween()
+			s.tween_property(b, "position:y", y + 0.13, 0.09).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			s.tween_property(b, "position:y", y, 0.16).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+
+
+## O sino fica na frente de quem julga. Se sou eu, na beirada de cá.
+func _por_sino(e: Dictionary) -> void:
+	_sino.visible = e.fase in ["passando", "jogando"] and e.juiz != null
+	if _sino.visible:
+		var juiz := int(e.juiz)
+		var a: float = _pessoas[juiz].angulo if _pessoas.has(juiz) else 0.0
+		_sino.position = (_borda(a + 0.34, -0.26) if _pessoas.has(juiz) else Vector3(0.42, 0, 0.62)) + Vector3(0, TAMPO + 0.003, 0)
+
+
 ## prazo: quando acaba o tempo da jogada, em ms no relógio deste aparelho.
 func mostrar(e: Dictionary, prazo := 0) -> void:
 	por_cenario(e.config.get("cenario", "circo"))
@@ -1084,6 +1123,7 @@ func mostrar(e: Dictionary, prazo := 0) -> void:
 	if _fase == "passando" and e.fase == "jogando":
 		_passar(1)
 	_fase = e.fase
+	_por_sino(e)
 	var aberto: bool = not e.jogadas.is_empty()
 	for j in e.jogadores:
 		var id := int(j.id)
@@ -1099,7 +1139,7 @@ func mostrar(e: Dictionary, prazo := 0) -> void:
 		# O juiz não joga: as cartas dele ficam fora da mão.
 		p.no.segurar(0 if e.juiz != null and id == int(e.juiz) else MAO - n)
 	if aberto:
-		_revelar(e.jogadas)
+		_revelar(e.jogadas, maxi(e.jogadas.size(), int(e.get("respostas", 0))))
 	_olhares(e)
 
 
@@ -1167,6 +1207,7 @@ func _voar(c: Node3D, onde: Vector3, giro: Vector3, espera: float, tempo: float)
 
 
 func _jogar(n: int, angulo: float, de: Vector3) -> Array:
+	Som.tocar("carta_joga", 0.6)
 	var cartas := []
 	for i in n:
 		var c := _nova_carta()
@@ -1180,20 +1221,23 @@ func _jogar(n: int, angulo: float, de: Vector3) -> Array:
 	return cartas
 
 
-func _revelar(jogadas: Array) -> void:
-	if _reveladas.is_empty():
+func _revelar(jogadas: Array, todas: int) -> void:
+	if _reveladas.size() < jogadas.size():
 		for id in _pessoas:
 			_recolher(_pessoas[id].jogadas)
 			_pessoas[id].jogadas = []
 		_recolher(_minhas_jogadas)
 		_minhas_jogadas.clear()
 		var por_linha := 5 if not _retrato else 4
-		var linhas := ceili(jogadas.size() / float(por_linha))
+		var linhas := ceili(todas / float(por_linha))
 		var vaga := 1
-		for i in jogadas.size():
+		for g in _reveladas:
+			vaga += g.size()
+		var ja := _reveladas.size()
+		for i in range(ja, jogadas.size()):
 			var grupo := []
 			var l := i / por_linha
-			var na_linha := mini(por_linha, jogadas.size() - l * por_linha)
+			var na_linha := mini(por_linha, todas - l * por_linha)
 			var passo := (0.52 if not _retrato else 0.42) if jogadas[i].cartas.size() > 1 else (0.37 if not _retrato else 0.32)
 			var centro := Vector3((i % por_linha - (na_linha - 1) / 2.0) * passo, TAMPO + 0.005, 0.22 + l * 0.42)
 			for k in jogadas[i].cartas.size():
@@ -1208,7 +1252,7 @@ func _revelar(jogadas: Array) -> void:
 				c.rotation = VIRADA
 				c.scale = Vector3.ONE * (1.9 if not _retrato else 1.7)
 				var n: int = jogadas[i].cartas.size()
-				_voar(c, centro + Vector3((k - (n - 1) / 2.0) * 0.09, k * 0.003, k * 0.018), DEITADA + Vector3(0, sin(i * 5.0 + k * 2.0) * 0.07, 0), 0.4 + i * 0.12, 0.6)
+				_voar(c, centro + Vector3((k - (n - 1) / 2.0) * 0.09, k * 0.003, k * 0.018), DEITADA + Vector3(0, sin(i * 5.0 + k * 2.0) * 0.07, 0), (0.0 if ja > 0 else 0.4) + (i - ja) * 0.12, 0.6)
 				c.set_meta("vaga", vaga - 1)
 				c.set_meta("nivel", nivel)
 				grupo.append(c)
@@ -1255,7 +1299,7 @@ func _olhares(e: Dictionary) -> void:
 		var p: Dictionary = _pessoas[id]
 		# Quem julga lê as respostas em voz alta.
 		if not acabou:
-			p.no.tocar("falando" if e.fase == "julgando" and e.juiz != null and id == int(e.juiz) else "parado")
+			p.no.tocar("falando" if e.fase in ["revelando", "julgando"] and e.juiz != null and id == int(e.juiz) else "parado")
 		var alvo := Vector3(0, TAMPO, 0.15)
 		if acabou and not vencedores.is_empty():
 			var v: int = vencedores[0]
@@ -1268,12 +1312,13 @@ func _olhares(e: Dictionary) -> void:
 			continue
 		p.olhar = _direcao(p.no, alvo)
 	# Quando as respostas viram, uns não se aguentam.
-	if e.fase in ["julgando", "votando"] and _mostrou != "ri%d" % int(e.rodada):
-		_mostrou = "ri%d" % int(e.rodada)
+	var riso := "ri%d-%d" % [int(e.rodada), e.jogadas.size()]
+	if e.fase in ["revelando", "julgando", "votando"] and _mostrou != riso:
+		_mostrou = riso
 		for id in _pessoas:
-			var sorte := hash([id, int(e.rodada), "ri"]) % 5
+			var sorte := hash([id, riso]) % 5
 			if sorte < 2 and (e.juiz == null or id != int(e.juiz)):
-				get_tree().create_timer(0.9 + sorte * 0.7).timeout.connect(_rir.bind(id, int(e.rodada)))
+				get_tree().create_timer((1.5 if e.fase == "revelando" else 0.9) + sorte * 0.7).timeout.connect(_rir.bind(id, int(e.rodada)))
 	var marca := "%s%d" % [e.fase, int(e.rodada)]
 	if not acabou or _mostrou == marca:
 		return
@@ -1299,8 +1344,9 @@ func _olhares(e: Dictionary) -> void:
 
 
 func _rir(id: Variant, rodada: int) -> void:
-	if _pessoas.has(id) and _rodada == rodada and _fase in ["julgando", "votando"]:
+	if _pessoas.has(id) and _rodada == rodada and _fase in ["revelando", "julgando", "votando"]:
 		_pessoas[id].no.tocar("rindo")
+		Som.tocar("riso", 0.35, 0.12)
 
 
 ## Acende o holofote em quem ganhou. Com null, apaga.

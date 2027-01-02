@@ -19,6 +19,7 @@ var mesa: Mesa
 ## A regra saiu do voto da plateia.
 var votada := false
 var _parou := false
+var _fatia := 0
 var _giro: Tween
 var _texto: VBoxContainer
 var _nome: Label
@@ -50,8 +51,9 @@ func _ready() -> void:
 	# A seta fica em cima. O desvio dentro da fatia evita parar sempre no meio dela.
 	var fatia := TAU / regras.size()
 	var destino := -(sorteada + 0.5 + randf_range(-0.35, 0.35)) * fatia
+	Som.tocar("tambor", 0.75, 0.0)
 	_giro = create_tween()
-	_giro.tween_method(mesa.roleta.girar, destino - VOLTAS * TAU - randf() * TAU, destino, GIRO).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+	_giro.tween_method(_girar, destino - VOLTAS * TAU - randf() * TAU, destino, GIRO).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
 	_giro.tween_callback(_parar)
 
 
@@ -78,8 +80,19 @@ func _gui_input(e: InputEvent) -> void:
 			_giro.custom_step(GIRO)
 
 
+## Cada fatia que passa bate na seta.
+func _girar(a: float) -> void:
+	mesa.roleta.girar(a)
+	var f := floori(a / (TAU / regras.size()))
+	if f != _fatia:
+		_fatia = f
+		Som.tocar("tique_roda", 0.55, 0.04)
+
+
 func _parar() -> void:
 	_parou = true
+	Som.parar("tambor")
+	Som.tocar("roleta_para", 0.9)
 	_nome.text = regras[sorteada].nome
 	_detalhe.text = regras[sorteada].texto
 	create_tween().tween_method(func(f: float) -> void: mesa.roleta.parar(sorteada, f), 0.0, 1.0, 0.3)
@@ -94,6 +107,7 @@ func _fechar() -> void:
 
 
 func _exit_tree() -> void:
+	Som.parar("tambor")
 	mesa.subir_roleta()
 
 

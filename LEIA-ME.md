@@ -87,6 +87,15 @@ Quem assiste entra pelo QR code da sala (ou pelo botão **Plateia**), de graça 
 
 As regras estão em `servidor/plateia.js`.
 
+## Ritmo da rodada
+
+- **Uma resposta por vez** (fase `revelando`): cada resposta aparece sozinha, com a frase completa, por uns 3 a 7 segundos, conforme o tamanho. O juiz passa antes, se quiser. Sem juiz, quem passa é quem criou a sala. Dá para voltar a mostrar todas juntas em **Ajustes**.
+- **Sino do juiz**: enquanto o pessoal escolhe, o juiz toca o sino até 5 vezes. Cada batida tira 1 segundo do relógio, sem deixar menos de 5. Os números estão no alto de `servidor/jogo.js`.
+
+## Sons
+
+`jogo/som.gd` toca os arquivos de `jogo/sons`, que saem de `python3 arte/sons/fazer_sons.py`. As gravações são todas CC0, com os autores em `arte/sons/CREDITOS.md`. O alto-falante ao lado de **Sair** troca entre normal, baixo e mudo, e cada aparelho guarda a sua escolha. Com a tela de palco aberta, o som sai dela, e os celulares ficam mudos até alguém ligar.
+
 ## Cenários
 
 Quem cria a sala escolhe em **Ajustes** onde é o velório: no circo, no boteco ou na capela. Muda só o visual, e a arquibancada é a mesma nos três. A lista é `CENARIOS`, em `servidor/jogo.js` e em `jogo/mesa.gd`, na mesma ordem. Parede e teto estão em `parede.gdshader`, o piso em `palco.gdshader`, e o bar e o altar só são baixados quando o cenário é escolhido.

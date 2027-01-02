@@ -113,8 +113,8 @@ function receber(m) {
   else if (m.t === 'total') { total = m.total; contar(); }
   else if (m.t === 'urna') { urna = m.votos; favoritas = m.favoritas; pintarUrna(); }
   else if (m.t === 'palco') {
-    const agora = m.rodada + m.fase;
-    if (agora !== vez) { vez = agora; voto = -1; regra = null; if (m.fase === 'resultado') urna = []; if (m.fase === 'julgando' || m.fase === 'votando') favoritas = 0; scrollTo(0, 0); }
+    const agora = m.rodada + (/^(revelando|julgando|votando)$/.test(m.fase) ? 'escolha' : m.fase);
+    if (agora !== vez) { vez = agora; voto = -1; regra = null; if (m.fase === 'resultado') urna = []; if (m.fase === 'revelando' || m.fase === 'julgando' || m.fase === 'votando') favoritas = 0; scrollTo(0, 0); }
     if (m.fase !== 'lobby' && m.fase !== 'fim') mao = false;
     if ('levantada' in m) mao = m.levantada;
     if ('meuVoto' in m) { voto = m.meuVoto; regra = m.minhaRegra; }
@@ -177,6 +177,8 @@ function desenhar() {
   } else if (f === 'passando' || f === 'jogando') {
     partes.push(pergunta(), faixaRegra(), relogio('relogio'),
       el('p', {}, f === 'passando' ? 'A mesa está passando cartas.' : e.juiz ? `A mesa escolhe as cartas. Quem julga é ${e.juiz}.` : 'A mesa está escolhendo as cartas.'), placar());
+  } else if (f === 'revelando') {
+    partes.push(el('h2', {}, `Resposta ${e.jogadas.length} de ${e.respostas}`), pergunta(e.jogadas.at(-1)?.cartas), el('p', { class: 'leve', id: 'nota' }), cartas(true), faixaRegra());
   } else if (f === 'julgando' || f === 'votando') {
     partes.push(el('h2', {}, 'Qual é a tua favorita?'), pergunta(voto >= 0 ? e.jogadas[voto]?.cartas : []), relogio('relogio'),
       el('p', { class: 'leve', id: 'nota' }), cartas(true), faixaRegra());

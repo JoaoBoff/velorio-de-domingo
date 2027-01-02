@@ -39,13 +39,14 @@ var da_plateia := {}
 var telao := false
 var _tela_cheia: Button
 var _mexeu := -9999
+var _tocou := 0
 var _em_volta := []
 var _urna := []
 ## O que fica no alto da tela do celular durante a votação, para as plaquinhas não irem para trás.
 var _faixas: Control
 var selecao: Array[int] = []
 ## Perguntas são textos. Respostas são {"texto", "imagem"}, onde imagem é o hash do arquivo ou "".
-var minhas := {"nome": "", "perguntas": [], "respostas": [], "figura": -1.0}
+var minhas := {"nome": "", "perguntas": [], "respostas": [], "figura": -1.0, "som": -1.0}
 var aba := "respostas"
 var rascunho := {"respostas": "", "perguntas": ""}
 var rascunho_imagem := ""
@@ -66,6 +67,10 @@ var aviso: Label
 var _altas := {}
 ## A rodada cujas jogadas já viraram na tela.
 var _reveladas := ""
+var _viradas := 0
+var _fase_desenhada := ""
+## Último segundo que o relógio bateu.
+var _batida := 0
 var rolagem: ScrollContainer
 var roleta: Roleta
 var subida: Subida
@@ -99,6 +104,8 @@ var _medindo_desde := 0
 
 func _ready() -> void:
 	_carregar()
+	add_child(Som.new())
+	_ajustar_som()
 	mouse_filter = MOUSE_FILTER_IGNORE
 	mesa = Mesa.new()
 	mesa.fonte_letreiro = FONTE_TITULO
@@ -174,6 +181,7 @@ func _process(d: float) -> void:
 	if not _tempo_acabou and Time.get_ticks_msec() >= _prazo:
 		_tempo_acabou = true
 		_ao_acabar_tempo()
+	_bater_relogio()
 	_mover_etiquetas()
 	if telao:
 		_passear(d)
@@ -276,6 +284,8 @@ func _ao_receber(m: Dictionary) -> void:
 				if not _envios.has(id):
 					_envios.append(id)
 			_enviar_imagem()
+		"sino":
+			_tocar_sino(m)
 		"erro":
 			_avisar(m.msg)
 		"plateia":
@@ -292,6 +302,8 @@ func _ao_receber(m: Dictionary) -> void:
 		"estado":
 			var antes: Dictionary = estado
 			estado = m
+			_ajustar_som()
+			_soar(antes)
 			for j in m.jogadores:
 				if j.id == m.eu and j.figura != minhas.figura:
 					minhas.figura = j.figura
@@ -345,6 +357,8 @@ func _cuidar_do_podio(antes: Dictionary) -> void:
 
 
 func _por_no_podio(sim: bool) -> void:
+	if sim and not no_podio:
+		Som.tocar("podio", 1.0, 0.0)
 	no_podio = sim
 	mesa.podio(sim)
 	if not sim and is_instance_valid(cartaz):
@@ -397,6 +411,7 @@ func _voltar_ao_inicio() -> void:
 	if is_instance_valid(_tela_cheia):
 		_tela_cheia.queue_free()
 	estado = {}
+	Som.fundo(false)
 	_sentar_plateia({"total": 0, "gente": []})
 	_por_no_podio(false)
 	_envios.clear()
@@ -584,6 +599,7 @@ func _botao(t: String, acao: Callable, forte := true, ativo := true) -> Button:
 	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
 		b.add_theme_color_override(c, tinta)
 	b.add_theme_color_override("font_disabled_color", APAGADO)
+	b.pressed.connect(func() -> void: Som.tocar("carta_pega", 0.3))
 	b.pressed.connect(acao)
 	return b
 
@@ -853,6 +869,10 @@ func _redesenhar() -> void:
 func _desenhar() -> void:
 	_pendente = false
 	var posicao := Vector2i(rolagem.scroll_horizontal, rolagem.scroll_vertical) if is_instance_valid(rolagem) else Vector2i.ZERO
+	# Noutra fase as cartas são outras: a fileira volta para o começo, onde está quem venceu.
+	if estado.get("fase", "") != _fase_desenhada and tela == "sala":
+		posicao = Vector2i.ZERO
+		_fase_desenhada = estado.get("fase", "")
 	rolagem = null
 	for f in palco.get_children():
 		palco.remove_child(f)
@@ -880,10 +900,15 @@ func _desenhar() -> void:
 			else:
 				_tela_jogo(m)
 		_: _tela_inicio(m)
-	if is_instance_valid(rolagem) and posicao != Vector2i.ZERO:
+	var fim_da_fila: bool = tela == "sala" and estado.get("fase") == "revelando"
+	if is_instance_valid(rolagem) and (posicao != Vector2i.ZERO or fim_da_fila):
 		var alvo := rolagem
 		await get_tree().process_frame
-		if is_instance_valid(alvo):
+		if fim_da_fila and is_instance_valid(alvo):
+			# A resposta que acabou de aparecer é sempre a que está à vista.
+			alvo.scroll_horizontal = posicao.x
+			alvo.create_tween().tween_property(alvo, "scroll_horizontal", int(alvo.get_h_scroll_bar().max_value), 0.3)
+		elif is_instance_valid(alvo):
 			alvo.scroll_horizontal = posicao.x
 			alvo.scroll_vertical = posicao.y
 
@@ -1161,6 +1186,7 @@ func _tela_lobby(m: Control) -> void:
 	var falta: int = int(estado.minimo) - estado.jogadores.filter(func(j: Dictionary) -> bool: return j.online).size()
 	var l := _linha()
 	l.add_child(_botao("Sair", _sair, false))
+	l.add_child(_botao_som())
 	var texto := "Começar"
 	if falta > 0:
 		texto = "Falta %d pessoa" % falta if falta == 1 else "Faltam %d pessoas" % falta
@@ -1201,6 +1227,7 @@ func _tela_ajustes(m: Control) -> void:
 	a.add_child(f[0])
 	f[1].add_child(_opcoes("Cenário", [["circo", "Circo"], ["boteco", "Boteco"], ["capela", "Capela"]], estado.config.get("cenario", "circo"), "cenario", dono))
 	f[1].add_child(_opcoes("Plateia", [[true, "Aberta"], [false, "Fechada"]], estado.config.get("plateia", true), "plateia", dono))
+	f[1].add_child(_opcoes("Respostas", [[true, "Uma por vez"], [false, "Todas juntas"]], estado.config.get("revelar", true), "revelar", dono))
 	f[1].add_child(_opcoes("Pontos para vencer", [[3, "3"], [5, "5"], [7, "7"], [10, "10"]], int(estado.config.meta), "meta", dono))
 	f[1].add_child(_opcoes("Segundos por jogada", estado.tempos.map(func(t: float) -> Array: return [int(t), str(int(t))]), int(estado.config.tempo), "tempo", dono))
 	f[1].add_child(_texto("Com mais de 4 respostas na mesa, quem julga ganha 3 segundos por resposta a mais.", 15, APAGADO))
@@ -1366,6 +1393,79 @@ func _abrir_fila() -> void:
 	move_child(aviso, -1)
 
 
+# --- Som ------------------------------------------------------------------------
+
+## Cada aparelho guarda a sua escolha. Sem escolha, o celular fica quieto se houver tela de palco.
+func _ajustar_som() -> void:
+	var celular := OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios")
+	Som.volume(int(minhas.som) if minhas.som >= 0 else (0 if celular and estado.get("telao", false) else 2))
+
+
+func _botao_som() -> Button:
+	var b := BotaoSom.new()
+	for e in ["normal", "hover", "pressed"]:
+		b.add_theme_stylebox_override(e, _caixa(TINTA, 18, 12))
+	b.pressed.connect(func() -> void:
+		minhas.som = float((Som.nivel + 2) % 3)
+		_salvar()
+		_ajustar_som()
+		b.queue_redraw()
+		Som.tocar("carta_joga"))
+	return b
+
+
+## O que mudou desde o estado anterior e faz barulho. O resto sai da própria cena.
+func _soar(antes: Dictionary) -> void:
+	Som.fundo(true)
+	if antes.is_empty():
+		return
+	if estado.fase == "lobby" and antes.fase == "lobby" and estado.jogadores.size() > antes.jogadores.size():
+		Som.tocar("sobe", 0.5)
+	if antes.rodada != estado.rodada and estado.fase in ["passando", "jogando"]:
+		Som.tocar("baralho", 0.5, 0.05, 6.8 if estado.regra != null else 0.0)
+	if antes.rodada == estado.rodada and antes.fase != estado.fase and estado.fase in ["resultado", "fim"]:
+		if estado.juiz != null:
+			Som.tocar("martelo", 0.9)
+		Som.tocar("vitoria", 0.8, 0.0, 0.45)
+		if estado.jogadores.any(func(j: Dictionary) -> bool: return int(j.ganhou) < 0):
+			Som.tocar("acabou_tempo", 0.5, 0.05, 1.6)
+
+
+## Os últimos segundos batem para quem ainda tem o que fazer, e na tela de palco.
+func _bater_relogio() -> void:
+	if _tempo_acabou or estado.is_empty() or estado.fase not in ["passando", "jogando", "votando", "julgando"]:
+		return
+	var s := ceili((_prazo - Time.get_ticks_msec()) / 1000.0)
+	if s != _batida:
+		_batida = s
+		if s <= 5 and s > 0 and (telao or _falto_eu()):
+			Som.tocar("relogio", 0.9, 0.0)
+
+
+func _tocar_sino(m: Dictionary) -> void:
+	Som.tocar("sino", 0.9, 0.02)
+	mesa.tocar_sino(m.para)
+	if not telao and m.para.any(func(x: float) -> bool: return x == estado.get("eu")):
+		_avisar("%s tocou o sino. Joga logo!" % _nome(m.de))
+		if OS.has_feature("web"):
+			JavaScriptBridge.eval("navigator.vibrate&&navigator.vibrate([70,50,70])")
+
+
+# --- Uma resposta por vez -------------------------------------------------------
+
+func _resposta_tal() -> String:
+	return "Resposta %d de %d" % [estado.jogadas.size(), int(estado.get("respostas", 0))]
+
+
+## Quem passa as respostas: o juiz ou, sem juiz, quem criou a sala.
+func _passo_eu() -> bool:
+	return not telao and estado.eu == (estado.juiz if estado.juiz != null else estado.dono)
+
+
+func _faltam() -> Array:
+	return estado.jogadores.filter(func(j: Dictionary) -> bool: return j.online and not j.pronto).map(func(j: Dictionary) -> String: return j.nome)
+
+
 # --- Tela de palco ------------------------------------------------------------
 
 func _site() -> String:
@@ -1423,9 +1523,10 @@ func _titulo_do_telao() -> String:
 	match estado.fase:
 		"resultado": return _ganhos()
 		"fim": return "%s o velório!" % _campeoes()
+		"revelando": return _resposta_tal()
 		"julgando": return "%s está escolhendo a pior" % _nome(estado.juiz)
 		"votando": return "A mesa vota na pior de todas"
-	var faltam: Array = estado.jogadores.filter(func(j: Dictionary) -> bool: return j.online and not j.pronto).map(func(j: Dictionary) -> String: return j.nome)
+	var faltam := _faltam()
 	var oque := "passar a carta" if estado.fase == "passando" else "jogar"
 	if faltam.size() in [1, 2]:
 		return "Só %s %s %s" % ["falta" if faltam.size() == 1 else "faltam", " e ".join(faltam), oque]
@@ -1442,7 +1543,7 @@ func _tamanho_no_telao() -> Vector2:
 
 
 func _passear(_d: float) -> void:
-	if is_instance_valid(rolagem):
+	if is_instance_valid(rolagem) and estado.get("fase") != "revelando":
 		for eixo in ["h", "v"]:
 			var barra: ScrollBar = rolagem.get_h_scroll_bar() if eixo == "h" else rolagem.get_v_scroll_bar()
 			var sobra := barra.max_value - barra.page
@@ -1450,14 +1551,21 @@ func _passear(_d: float) -> void:
 				# Vai e volta devagar, parando um pouco em cada ponta.
 				barra.value = sobra * smoothstep(0.15, 0.85, pingpong(Time.get_ticks_msec() / 1000.0 / (3.0 + sobra / 60.0), 1.0))
 	if is_instance_valid(_tela_cheia):
-		_tela_cheia.visible = Time.get_ticks_msec() - _mexeu < 3000 and get_window().mode != Window.MODE_FULLSCREEN
+		var calado: bool = OS.has_feature("web") and Time.get_ticks_msec() > 3000 and _tocou == 0 and JavaScriptBridge.eval("window.velorioSom.state") != "running"
+		_tela_cheia.text = "Ligar o som" if calado else "Tela cheia"
+		_tela_cheia.visible = calado or Time.get_ticks_msec() - _mexeu < 3000 and get_window().mode != Window.MODE_FULLSCREEN
 
 
 ## Só aparece quando alguém mexe o mouse, para não sair na live.
 func _por_tela_cheia() -> void:
 	if is_instance_valid(_tela_cheia):
 		return
-	_tela_cheia = _botao("Tela cheia", func() -> void: get_window().mode = Window.MODE_FULLSCREEN)
+	_tela_cheia = _botao("Tela cheia", func() -> void:
+		if _tela_cheia.text == "Tela cheia":
+			get_window().mode = Window.MODE_FULLSCREEN)
+	# O navegador só solta o som depois de um toque. No OBS e afins ele já vem solto.
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.velorioSom=new AudioContext()")
 	_tela_cheia.set_anchors_and_offsets_preset(PRESET_CENTER)
 	_tela_cheia.grow_horizontal = GROW_DIRECTION_BOTH
 	_tela_cheia.visible = false
@@ -1467,6 +1575,8 @@ func _por_tela_cheia() -> void:
 func _input(e: InputEvent) -> void:
 	if telao and (e is InputEventMouseMotion or e is InputEventScreenTouch):
 		_mexeu = Time.get_ticks_msec()
+	if telao and (e is InputEventMouseButton or e is InputEventScreenTouch or e is InputEventKey):
+		_tocou = 1
 
 
 ## As três regras que a plateia está votando, com os votos ao vivo.
@@ -1600,6 +1710,7 @@ func _falto_eu() -> bool:
 func _confirmar() -> bool:
 	if selecao.size() != (int(estado.lacunas) if estado.fase == "jogando" else 1):
 		return false
+	Som.tocar("carta_joga", 0.9)
 	match estado.fase:
 		"passando": rede.enviar({"t": "passar", "id": selecao[0]})
 		"votando": rede.enviar({"t": "votar", "indice": selecao[0]})
@@ -1612,6 +1723,7 @@ func _confirmar() -> bool:
 func _ao_acabar_tempo() -> void:
 	if tela == "sala" and not estado.is_empty() and _falto_eu() and not _confirmar():
 		_avisar("O tempo acabou. O jogo escolhe por ti.")
+		Som.tocar("acabou_tempo", 0.6)
 
 
 func _tela_jogo(m: Control) -> void:
@@ -1631,11 +1743,15 @@ func _tela_jogo(m: Control) -> void:
 			titulo = "Voto dado. Esperando os outros." if pronto else "Vota na pior de todas"
 		"jogando":
 			if juiz:
-				titulo = "Tu é o juiz. Espera o pessoal jogar."
+				titulo = "Tu é o juiz. Apressa esse povo." if _faltam().size() > 0 else "Tu é o juiz."
 			elif pronto:
 				titulo = "Carta na mesa. Esperando os outros."
 			else:
 				titulo = "Escolhe tua carta" if n == 1 else "Escolhe %d cartas, na ordem" % n
+		"revelando":
+			titulo = _resposta_tal()
+			if _passo_eu():
+				titulo = "Lê em voz alta. " + titulo
 		"julgando":
 			titulo = "Escolhe a pior de todas" if juiz else "%s está julgando vocês" % _nome(estado.juiz)
 		"resultado":
@@ -1648,9 +1764,12 @@ func _tela_jogo(m: Control) -> void:
 	var legendas := false
 	# Na primeira vez que as jogadas aparecem, elas chegam de costas e viram.
 	var marca_virada := "%s-%d" % [estado.codigo, int(estado.rodada)]
-	var revela: bool = not estado.jogadas.is_empty() and _reveladas != marca_virada
-	if revela:
+	if _reveladas != marca_virada:
 		_reveladas = marca_virada
+		_viradas = 0
+	var ja := _viradas
+	_viradas = maxi(ja, estado.jogadas.size()) if fase not in ["passando", "jogando"] else 0
+	var nova_na_mesa := _viradas > ja
 	var escolhidas := []
 	var tam := Vector2(140, 198) if not retrato else Vector2(145, 203)
 	if telao:
@@ -1672,11 +1791,11 @@ func _tela_jogo(m: Control) -> void:
 			var venceu: bool = g.get("venceu", false)
 			var minha: bool = fase == "votando" and i == int(estado.minha)
 			var pode: bool = (juiz and fase == "julgando") or (fase == "votando" and not pronto and not minha)
-			var acesa := venceu or selecao.has(i)
+			var acesa: bool = venceu or selecao.has(i) or fase == "revelando" and i == estado.jogadas.size() - 1
 			var v := _coluna(0)
 			v.size_flags_horizontal = SIZE_SHRINK_CENTER
 			v.mouse_filter = MOUSE_FILTER_PASS
-			v.add_child(_carta_viva("j%d-%d" % [int(estado.rodada), i], g.cartas, tam, acesa, _marcar.bind(i) if pode else Callable(), "Plateia +1" if g.get("favorita", false) else "", i if revela else -1))
+			v.add_child(_carta_viva("j%d-%d" % [int(estado.rodada), i], g.cartas, tam, acesa, _marcar.bind(i) if pode else Callable(), "Plateia +1" if g.get("favorita", false) else "", i - ja if i >= ja else -1))
 			var legenda: String = "Tua carta" if minha else g.get("autor", "")
 			if g.has("votos"):
 				legenda += " · %d %s" % [int(g.votos), "voto" if int(g.votos) == 1 else "votos"]
@@ -1744,6 +1863,9 @@ func _tela_jogo(m: Control) -> void:
 	pilha.add_child(topo)
 	pilha.add_child(_vao())
 
+	if nova_na_mesa:
+		for k in mini(3, _viradas - ja):
+			Som.tocar("carta_vira", 0.9, 0.06, 0.25 + k * 0.14)
 	var l := _linha(10)
 	l.mouse_filter = MOUSE_FILTER_IGNORE
 	for j in estado.jogadores:
@@ -1771,6 +1893,7 @@ func _tela_jogo(m: Control) -> void:
 			acoes.add_child(_qr_do_telao())
 	else:
 		acoes.add_child(sair)
+		acoes.add_child(_botao_som())
 	var acao: Button
 	if not telao and not retrato and estado.config.get("plateia", true) and not da_plateia.is_empty():
 		acoes.add_child(_botao_plateia())
@@ -1778,6 +1901,10 @@ func _tela_jogo(m: Control) -> void:
 		acao = _botao("Passar carta", _confirmar, true, selecao.size() == 1)
 	elif fase == "votando" and not pronto:
 		acao = _botao("Votar nessa", _confirmar, true, selecao.size() == 1)
+	elif fase == "revelando" and _passo_eu():
+		acao = _botao("Próxima" if estado.jogadas.size() < int(estado.get("respostas", 0)) else {"mesa": "Votar", "sorteio": "Ver quem ganhou"}.get(estado.regra, "Escolher"), func() -> void: rede.enviar({"t": "mostrar"}))
+	elif fase == "jogando" and juiz and int(estado.get("sinos", 0)) > 0 and _faltam().size() > 0:
+		acao = _botao("Tocar o sino (%d)" % int(estado.sinos), func() -> void: rede.enviar({"t": "sino"}))
 	elif fase == "jogando" and not pronto:
 		acao = _botao("Jogar", _confirmar, true, selecao.size() == n)
 	elif fase == "julgando" and juiz:
@@ -1829,6 +1956,7 @@ func _tela_podio(m: Control) -> void:
 		acoes.add_child(_qr_do_telao("Quer jogar a próxima? Entra e levanta a mão."))
 	else:
 		acoes.add_child(_botao("Sair", _sair, false))
+		acoes.add_child(_botao_som())
 		var mandar := _botao("Mandar no grupo", _abrir_cartaz, not dono)
 		mandar.size_flags_horizontal = SIZE_EXPAND_FILL
 		acoes.add_child(mandar)
@@ -1912,6 +2040,7 @@ func _marcar(id: int) -> void:
 		if selecao.size() >= limite:
 			selecao.pop_back()
 		selecao.append(id)
+	Som.tocar("carta_pega", 0.7)
 	_redesenhar()
 
 
