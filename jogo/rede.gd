@@ -21,7 +21,7 @@ func url() -> String:
 	if OS.has_feature("web"):
 		return JavaScriptBridge.eval("(location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws'")
 	var u := OS.get_environment("VELORIO_URL")
-	return u if u != "" else "ws://127.0.0.1:3000/ws"
+	return u if u != "" else str(ProjectSettings.get_setting("velorio/servidor", "ws://127.0.0.1:3000/ws"))
 
 
 ## Endereço HTTP do mesmo servidor, por onde passam as imagens.
@@ -32,7 +32,8 @@ func url_http() -> String:
 func _conectar() -> void:
 	_ws = WebSocketPeer.new()
 	_ws.inbound_buffer_size = 1 << 18
-	_ws.outbound_buffer_size = 1 << 18
+	# Um baralho da oficina vai inteiro numa mensagem.
+	_ws.outbound_buffer_size = 1 << 20
 	if _ws.connect_to_url(url()) != OK:
 		_ws = null
 		_espera = 2.0
@@ -42,7 +43,7 @@ func enviar(msg: Dictionary) -> void:
 	var texto := JSON.stringify(msg)
 	if _aberto:
 		_ws.send_text(texto)
-	elif msg.t in ["criar", "entrar"]:
+	elif msg.t in ["criar", "entrar", "fila"]:
 		_fila = [texto]
 
 

@@ -1,12 +1,13 @@
 # Velório de Domingo
 
-Jogo de cartas de humor pesado para 3 a 10 pessoas, no navegador (PC e celular), com plateia de até 500.
+Jogo de cartas de humor pesado para 3 a 10 pessoas, no navegador (PC e celular) e no PC pela Steam, com a plateia de uma live da Twitch.
 
 - `jogo/`: cliente em Godot 4.8
 - `servidor/`: salas e regras em Node, e também entrega o jogo pronto (`servidor/public`)
 - `servidor/baralhos/`: baralhos que vêm com o jogo
 - `arte/mamulengo/`: o pacote dos bonecos, com o guia de estilo (`ESTILO.md`), o guia das cartas, as referências e o código que faz os modelos e as cartas
-- `arte/gerar.py`: esculpe a plateia e as flores das coroas
+- `nativo/`: o que a versão de PC precisa fora do Godot, em Rust: a Steam e o microfone
+- `arte/gerar.py`: esculpe as flores das coroas
 
 No cliente, `mesa.gd` é a cena 3D (circo, boteco ou capela, plateia, bonecos, cartas na mesa), `main.gd` são as telas por cima dela e `placa.gd` são as peças entalhadas dos botões e painéis.
 
@@ -87,22 +88,47 @@ No fim da partida a mesa dá lugar ao pódio, com os três primeiros, e às melh
 
 Quem já jogou encara quem está demorando depois de 40% do tempo e começa a bater na mesa depois de 62% (`_apressar`, em `jogo/mesa.gd`). Quando as respostas viram, alguns riem.
 
-## Plateia
+## Oficina da Steam
 
-Quem assiste entra pelo QR code da sala (ou pelo botão **Plateia**), de graça e sem instalar nada. A página fica em `servidor/plateia`, pesa menos de 100 KB e não carrega o jogo 3D. O endereço é `/p/CÓDIGO`.
+Na versão de PC, **Minhas cartas > Oficina** publica as cartas da pessoa como um baralho na oficina da Steam, com nome, tom (leve ou pesado), quem pode ver e uma capa que o jogo desenha com as próprias cartas. Publicar de novo atualiza o mesmo item. Na sala, **Baralhos da oficina** mostra os que a pessoa assinou: só quem criou a sala precisa assinar, porque as cartas e as fotos vão pelo jogo para os outros.
 
-- Entre uma rodada e outra, a plateia escolhe a **próxima regra** entre três (`abrirUrna`). O botão da próxima rodada espera até 8 segundos (`TEMPO_URNA`), ou até todo mundo votar. No empate, sorteio. Sem voto nenhum, a roleta sorteia como sempre.
-- Enquanto a mesa decide, ela vota na **favorita**, que ganha 1 ponto a mais. No empate, sorteio. O voto só aparece depois da escolha.
-- **Vaia, aplauso, risada, tomate e flor** aparecem na hora. O tomate e a flor vão em quem venceu, em quem está julgando ou em alguém da mesa.
-- Cada pessoa vira um vulto com nome na arquibancada (`jogo/arquibancada.gd`), até 200. Quem cai tem o lugar guardado por 1 minuto.
-- **Subir ao palco**: fora da partida, a pessoa aperta "Quero jogar a próxima". Quem criou a sala vê a fila e chama. O jogo abre no aparelho de quem foi chamado, com o lugar já garantido por 2 minutos (`tempoSubir`). Com a mesa cheia, a pessoa toma o lugar de um robô.
-- Quem criou a sala pode fechar a plateia em **Ajustes**.
+Um baralho é uma pasta, e dá para montar uma sem o jogo:
+
+```
+baralho.json      {"nome": "...", "perguntas": ["..."], "respostas": [{"texto": "...", "imagem": "foto.jpg"}]}
+imagens/foto.jpg  JPEG de até 150 KB
+```
+
+Vão até 300 perguntas, 700 respostas e 60 fotos. O cliente está em `jogo/oficina.gd` e `painel_oficina.gd`, a ponte em `nativo/src/steam.rs` e o servidor em `porOficina` (`servidor/jogo.js`). No navegador não há oficina: lá continua o baralho com código.
+
+Para funcionar de verdade, o jogo precisa do próprio número na Steam (App ID). Com ele, no Steamworks: em **Workshop**, liga "Enable ISteamUGC for file transfer" e deixa a oficina visível; em **Cloud**, dá uma cota de espaço. Depois exporta com `STEAM_APP=número arte/exportar_pc.sh`. Para testar antes de exportar, `VELORIO_STEAM_APP=número`.
+
+## Plateia da Twitch
+
+Quem criou a sala toca em **Plateia da Twitch** e escreve o nome do canal. O chat vira a plateia, sem ninguém instalar nada, e cada pessoa que escreve ganha um boneco com nome na arquibancada, até 200 à vista.
+
+- **A, B ou C** vota na próxima regra. A votação abre quando a rodada começa e vale para a rodada seguinte, porque a live atrasa uns segundos. No empate, sorteio. Sem voto nenhum, a roleta sorteia como sempre.
+- **1, 2, 3...** escolhe a favorita enquanto a mesa julga. Ela ganha 1 ponto a mais.
+- **!tomate, !flor, !vaia, !palmas e !riso** (ou o emoji, ou "kkkk") caem na mesa na hora.
+- **!jogar**: a pessoa abre o jogo, toca em **Entrar pela live**, diz o canal e recebe uma senha. Ao escrever `!jogar SENHA` no chat, prova que é ela e entra na fila. Quem criou a sala chama, e o lugar fica guardado por 2 minutos. Com a mesa cheia, a pessoa toma o lugar de um robô.
+
+Só com o nome do canal, o jogo lê o chat e mais nada. Entrando com a conta da Twitch, ele também avisa no chat quando é hora de votar, sabe quantas pessoas assistem e pode abrir a enquete oficial, que a Twitch só libera para afiliados e parceiros. Para isso o servidor precisa da variável `TWITCH_CLIENT_ID`: registra o jogo de graça em dev.twitch.tv/console, como cliente **público**, e copia o Client ID. Os logins ficam em `dados/twitch`.
+
+O chat e o login estão em `servidor/twitch.js`, e as regras em `servidor/plateia.js`.
 
 ### Tela de palco
 
-`/tv/CÓDIGO` (ou `/?palco=CÓDIGO`, ou o botão dentro de **Plateia**) abre a mesa 3D para a TV ou para a live, com o QR code no canto. O servidor não manda a mão de ninguém para ela, e quem jogou cada carta só aparece depois da escolha. Ela não manda em nada na sala. Até 4 por sala.
+`/?palco=CÓDIGO` (ou o botão dentro de **Plateia da Twitch**) abre a mesa 3D para a live, com a votação e os comandos do chat, e de vez em quando mostra a cena de dentro da arquibancada. No OBS, entra como fonte de navegador. O servidor não manda a mão de ninguém para ela, e quem jogou cada carta só aparece depois da escolha. Até 4 por sala.
 
-As regras estão em `servidor/plateia.js`.
+## Voz
+
+Os três botões no canto da cena são o microfone, os gestos e o som. Para falar, segura **V** ou o botão do microfone. Em **Som e voz** dá para deixar o microfone sempre aberto (o silêncio não é mandado) ou desligado, trocar de microfone, mudar o volume dele, se ouvir antes, e escolher o volume de cada pessoa da mesa, de 0 a 200%. Tudo fica guardado no aparelho.
+
+O som vai em Opus por uma conexão própria, `/voz`, e o servidor só repassa: não ouve nem guarda (`servidor/voz.js`). No navegador quem trabalha é `jogo/voz_web.gd`, com o cancelamento de eco e de ruído do próprio navegador, fora da linha do desenho. No PC é `jogo/voz.gd` com `nativo/src/voz.rs` (RNNoise), que não cancela eco: com o microfone aberto, fone de ouvido. O navegador só libera o microfone em **https** ou em `localhost`.
+
+## Gestos
+
+Na sala e na partida, as teclas **1 a 8**, ou a tecla **G** e o botão da mão, fazem o boneco acenar, rir, bater na mesa, apontar, chorar, aplaudir, rezar ou dançar. A lista está em `jogo/gestos.gd`, na mesma ordem de `GESTOS` em `servidor/jogo.js`.
 
 ## Ritmo da rodada
 
@@ -111,21 +137,29 @@ As regras estão em `servidor/plateia.js`.
 
 ## Sons
 
-`jogo/som.gd` toca os arquivos de `jogo/sons`, que saem de `python3 arte/sons/fazer_sons.py`. As gravações são todas CC0, com os autores em `arte/sons/CREDITOS.md`. O alto-falante ao lado de **Sair** troca entre normal, baixo e mudo, e cada aparelho guarda a sua escolha. Com a tela de palco aberta, o som sai dela, e os celulares ficam mudos até alguém ligar.
+`jogo/som.gd` toca os arquivos de `jogo/sons`, que saem de `python3 arte/sons/fazer_sons.py`, e a música do cenário, de `jogo/musicas`, que sai de `python3 arte/sons/musica.py`. No navegador, só a música do cenário da partida é baixada. De onde veio cada som está em `arte/sons/CREDITOS.md`.
+
+Em **Som e voz** há volume geral, da música, dos efeitos e das vozes. A música abaixa sozinha quando alguém fala. Com a tela de palco aberta, o som sai dela, e os celulares ficam mudos até alguém ligar.
 
 ## Cenários
 
 Quem cria a sala escolhe em **Ajustes** onde é o velório: no circo, no boteco ou na capela. Muda só o visual, e a arquibancada é a mesma nos três. A lista é `CENARIOS`, em `servidor/jogo.js` e em `jogo/mesa.gd`, na mesma ordem. Parede e teto estão em `parede.gdshader`, o piso em `palco.gdshader`, e as peças só são baixadas quando o cenário é escolhido: o fundo (`tenda`, `bar` ou `altar`), a cerca em volta do palco (`cerca_<cenário>`, um módulo repetido 24 vezes) e os objetos do chão (`chao_<cenário>`).
 
+Em volta do palco, cada cenário tem as suas peças (`ENTORNO`, em `jogo/mesa.gd`): pipoqueira e canhão no circo, vitrola e geladeira no boteco, confessionário e órgão na capela, mais os cartazes da parede (`mural_<cenário>`). A arquibancada são oito moldes de gente (`povo_*`), pintados com roupas diferentes e desenhados todos de uma vez, com o movimento feito na placa de vídeo (`gente.gdshader`).
+
 ## Menus
 
-Botões, painéis, campos e folhetos são imagens renderizadas com o kit do pacote em `arte/mamulengo/interface/gerar_interface.py` e desenhadas por `jogo/placa.gd`, que mantém as quinas e estica o miolo. O vermelho é a ação principal da tela, o azul é o que está escolhido e o creme é o resto, como manda o ESTILO.md. A letra é a Zilla Slab. A página da plateia usa as mesmas peças em `.webp`, dentro de `servidor/plateia`.
+Botões, painéis, campos e folhetos são imagens renderizadas com o kit do pacote em `arte/mamulengo/interface/gerar_interface.py` e desenhadas por `jogo/placa.gd`, que mantém as quinas e estica o miolo. O vermelho é a ação principal da tela, o azul é o que está escolhido e o creme é o resto, como manda o ESTILO.md. A letra é a Zilla Slab.
+
+`jogo/janela.gd` é a base dos painéis que abrem por cima da tela: som e voz, gestos, Twitch, oficina e a fila da live.
 
 ## Peças de cenário
 
 A roleta, o pódio, a tenda, o bar, o altar, o letreiro, as cercas, os objetos do chão, o tomate e a rosa saem de `arte/mamulengo/modelos/jogo/cenario.py`, com o mesmo kit dos bonecos. Para refazer, com o Blender 5.3 ou `pip install bpy==5.3.1`:
 
     python cenario.py -- roleta roda podio bar altar tomate rosa respingo tintas tenda letreiro cerca_circo cerca_boteco cerca_capela chao_circo chao_boteco chao_capela
+
+A plateia sai de `plateia.py` e as peças em volta do palco de `entorno.py`, na mesma pasta e do mesmo jeito.
 
 ## Cartas raras, únicas e lendárias
 
@@ -164,13 +198,19 @@ Exporta de novo, que grava em `servidor/public`:
 
     arte/exportar_web.sh
 
+## Versão de PC
+
+    SERVIDOR=wss://endereco/ws STEAM_APP=número arte/exportar_pc.sh
+
+Grava em `saida/windows` e `saida/linux`. Precisa de Rust, com o alvo `x86_64-pc-windows-gnu`, do mingw-w64 e dos modelos de exportação do Godot. O endereço do servidor fica gravado no jogo; sem ele, procura em `localhost`, e a variável `VELORIO_URL` troca na hora. Sem `jogo/nativo`, que este programa cria, o jogo abre igual, só que sem oficina e sem voz no PC.
+
 ## Publicar no Coolify
 
 1. Sobe esta pasta para um repositório Git. `servidor/public` precisa ir junto, porque o Docker não exporta o Godot.
 2. No Coolify: novo recurso, a partir do repositório, Build Pack **Dockerfile**.
 3. Porta exposta: **3000**. Verificação de saúde: `/saude`.
-4. Põe um domínio com **https://**. O WebSocket usa o mesmo domínio, em `/ws`.
-5. Em armazenamento persistente (Persistent Storage), monta um volume em `/app/dados`. Sem ele, as cartas perdem o nível e os baralhos com código somem a cada deploy. O volume precisa aceitar escrita do usuário `node` (uid 1000).
+4. Põe um domínio com **https://**. O WebSocket usa o mesmo domínio, em `/ws` e `/voz`. Sem https o navegador não libera o microfone.
+5. Em armazenamento persistente (Persistent Storage), monta um volume em `/app/dados`. Sem ele, as cartas perdem o nível e os baralhos com código e os logins da Twitch somem a cada deploy. O volume precisa aceitar escrita do usuário `node` (uid 1000).
 6. Mantém **uma réplica só**: as salas ficam na memória do servidor. Um novo deploy encerra as partidas em andamento.
 
 Não há banco de dados: só arquivos, com a fama das cartas e os baralhos com código. As outras cartas de cada pessoa ficam só no navegador dela.

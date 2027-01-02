@@ -3,7 +3,12 @@ extends Node3D
 ## O picadeiro em 3D: a plateia, a mesa, os bonecos com as cartas na mão e as cartas jogadas.
 ## Só mostra o estado; quem decide qualquer coisa é o main.gd e o servidor.
 
-const VULTOS := [preload("res://modelos/vulto_liso.obj"), preload("res://modelos/vulto_coque.obj"), preload("res://modelos/vulto_chapeu.obj"), preload("res://modelos/vulto_cheio.obj")]
+## Quem assiste, na ordem do servidor: veja arte/mamulengo/modelos/jogo/plateia.py.
+const POVO := [preload("res://bonecos/povo_lenco.glb"), preload("res://bonecos/povo_palha.glb"), preload("res://bonecos/povo_careca.glb"), preload("res://bonecos/povo_coque.glb"),
+	preload("res://bonecos/povo_bone.glb"), preload("res://bonecos/povo_cheia.glb"), preload("res://bonecos/povo_boina.glb"), preload("res://bonecos/povo_palhaco.glb")]
+const GENTE := preload("res://sombreadores/gente.gdshader")
+## O que enche cada cenário em volta da plateia (arte/.../entorno.py): uma peça em cada ponta e os painéis da parede.
+const ENTORNO := [["pipoca", "canhao", "mural_circo"], ["vitrola", "geladeira", "mural_boteco"], ["confessionario", "orgao", "mural_capela"]]
 const BARRO := preload("res://sombreadores/barro.gdshader")
 const PAREDE := preload("res://sombreadores/parede.gdshader")
 const PALCO := preload("res://sombreadores/palco.gdshader")
@@ -40,6 +45,7 @@ const DEGRAUS_DA_PLATEIA := [Color("6b2438"), Color("24513a"), Color("6a3f22")]
 const MODULOS := 24
 const RAIO_CERCA := 2.95
 const FUNDO_CERCA := -0.30
+const CORTES := ["", "passando", "jogando"]
 const LONA := {"cor": Color("8f2430"), "cor_listra": Color("e6d2a8"), "listras": 26.0}
 const LETREIRO := preload("res://bonecos/letreiro.glb")
 
@@ -59,8 +65,11 @@ var _de := []
 var _para := []
 var _passo := 1.0
 var _descida := 0.0
+## Quanto falta para a tela de palco trocar de câmera, e de que lado da plateia foi a última vez.
+var _corte := 9.0
+var _lado := 0
 var _palco: ShaderMaterial
-var _gente: ShaderMaterial
+var _gente: Array[ShaderMaterial] = []
 var _festa := 0.0
 var _funeral: Node3D
 ## Holofote de quem ganhou: 0 apagado, 1 aceso.
@@ -71,6 +80,9 @@ var _foco := Vector3.ZERO
 var _vencedor: Variant = null
 var _sol: DirectionalLight3D
 var _plateia: Array[MultiMesh] = []
+var _moldes: Array[Mesh] = []
+## A gente que senta onde fica a câmera. Só aparece quando o palco é visto de dentro da arquibancada.
+var _gente_da_frente: Node3D
 var _petalas: CPUParticles3D
 var arquibancada: Arquibancada
 var _letreiro: Node3D
@@ -82,6 +94,7 @@ var _atlas: SubViewport
 var _tempo := 0.0
 
 ## id do jogador -> {no: Boneco, angulo, jogadas, olhar, encara, fora}
+var _falam := {}
 var _pessoas := {}
 var _minhas_jogadas: Array[Node3D] = []
 var _reveladas: Array = []
@@ -105,6 +118,7 @@ var _enfeites := [null, null, null]
 var _pecas := [null, null, null]
 var _chaos := [null, null, null]
 var _cercas := [null, null, null]
+var _entornos := [null, null, null]
 var _rodando := false
 ## Os três primeiros estão no pódio, no lugar da mesa.
 var _no_podio := false
@@ -393,46 +407,70 @@ func _fora(malha: Mesh, valores: Dictionary, pai: Node = self) -> MeshInstance3D
 
 ## Degraus em arco e gente sentada neles. São só vultos, de quatro moldes.
 func _arquibancada() -> void:
-	const FILAS := 6
 	const ARCO := deg_to_rad(236.0)
-	_gente = _material(PLATEIA, {"cor": Color("6d4663"), "gente": 1.0})
 	_degraus = _material(PLATEIA)
-	var lugares := [[], [], [], []]
-	var melhores := []
-	var sorte := RandomNumberGenerator.new()
-	sorte.seed = 7
-	for f in FILAS:
-		var r := 3.65 + f * 0.62
-		var y := -0.02 + f * 0.30
-		_fora(_torno([[r - 0.30, y - 0.34], [r - 0.30, y - 0.01], [r - 0.28, y], [r + 0.34, y]], 64, ARCO), {}).material_override = _degraus
-		var n := int(r * ARCO / 0.50)
-		for i in n:
-			if sorte.randf() < 0.07:
-				continue
-			var a := -PI / 2 + ARCO * ((i + 0.5 + sorte.randf_range(-0.16, 0.16) + 0.5 * (f % 2)) / (n + 0.5) - 0.5)
-			var onde := Vector3(cos(a) * r, y - sorte.randf_range(0.0, 0.07), sin(a) * r)
-			var base := Basis.looking_at(Vector3(-onde.x, 0, -onde.z)).rotated(Vector3.UP, sorte.randf_range(-0.3, 0.3))
-			var molde := sorte.randi() % 4
-			lugares[molde].append(Transform3D(base.scaled(Vector3.ONE * sorte.randf_range(0.88, 1.08)), onde))
-			# Nota baixa é lugar bom: perto do meio e numa fila que as cabeças da mesa não tapam.
-			melhores.append({"molde": molde, "i": lugares[molde].size() - 1, "t": lugares[molde][-1], "nota": absf(a + PI / 2) + [0.6, 0.0, 0.0, 0.2, 0.5, 0.8][f]})
-	for v in 4:
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_custom_data = true
-		mm.mesh = VULTOS[v]
-		mm.instance_count = lugares[v].size()
-		for i in lugares[v].size():
-			mm.set_instance_transform(i, lugares[v][i])
-			mm.set_instance_custom_data(i, Color(sorte.randf(), sorte.randf(), sorte.randf(), 0))
-		_plateia.append(mm)
-		_multidao(mm, _gente)
-	for l in melhores:
-		l.malha = _plateia[l.molde]
+	var moldes: Array[Mesh] = []
+	for cena: PackedScene in POVO:
+		var modelo := cena.instantiate()
+		var malha: Mesh = modelo.find_children("*", "MeshInstance3D", true, false)[0].mesh
+		modelo.free()
+		moldes.append(malha)
+		_gente.append(_material(GENTE, {"pintura": malha.surface_get_material(0).albedo_texture}))
+	_moldes = moldes
+	var melhores := _encher(self, ARCO, -PI / 2, 6, 7)
 	arquibancada = Arquibancada.new()
 	arquibancada.fonte = fonte_letreiro
 	add_child(arquibancada)
-	arquibancada.montar(VULTOS, melhores)
+	arquibancada.montar(moldes, _gente, melhores)
+
+
+## Senta gente de enfeite num pedaço da arquibancada. Devolve os lugares, com a nota de cada um.
+func _encher(onde_por: Node3D, arco: float, meio: float, filas: int, semente: int) -> Array:
+	var lugares := _moldes.map(func(_m: Mesh) -> Array: return [])
+	var melhores := []
+	var sorte := RandomNumberGenerator.new()
+	sorte.seed = semente
+	var antes := -1
+	for f in filas:
+		var r := 3.65 + f * 0.62
+		var y := -0.02 + f * 0.30
+		var degrau := _fora(_torno([[r - 0.30, y - 0.34], [r - 0.30, y - 0.01], [r - 0.28, y], [r + 0.34, y]], 64, arco), {}, onde_por)
+		degrau.material_override = _degraus
+		degrau.rotation.y = -PI / 2 - meio
+		var n := int(r * arco / 0.58)
+		for i in n:
+			if sorte.randf() < 0.05:
+				continue
+			var a := meio + arco * ((i + 0.5 + sorte.randf_range(-0.10, 0.10) + 0.5 * (f % 2)) / (n + 0.5) - 0.5)
+			var onde := Vector3(cos(a) * r, y + 0.015, sin(a) * r)
+			var base := Basis.looking_at(Vector3(-onde.x, 0, -onde.z), Vector3.UP, true).rotated(Vector3.UP, sorte.randf_range(-0.16, 0.16))
+			# Dois iguais nunca sentam lado a lado, e o palhaço é raro.
+			var molde := sorte.randi() % 8
+			while molde == antes or molde == 7 and sorte.randf() < 0.75:
+				molde = sorte.randi() % 8
+			antes = molde
+			lugares[molde].append(Transform3D(base.scaled(Vector3.ONE * sorte.randf_range(0.94, 1.06)), onde))
+			# Nota baixa é lugar bom: perto do meio e numa fila que as cabeças da mesa não tapam.
+			melhores.append({"molde": molde, "i": lugares[molde].size() - 1, "t": lugares[molde][-1], "nota": absf(a - meio) + [0.6, 0.0, 0.0, 0.2, 0.5, 0.8][f]})
+	var malhas: Array[MultiMesh] = []
+	for v in _moldes.size():
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		# Sem cor por pessoa, o renderizador de compatibilidade zera também a cor dos vértices.
+		mm.use_colors = true
+		mm.use_custom_data = true
+		mm.mesh = _moldes[v]
+		mm.instance_count = lugares[v].size()
+		for i in lugares[v].size():
+			mm.set_instance_transform(i, lugares[v][i])
+			mm.set_instance_color(i, Color.WHITE)
+			mm.set_instance_custom_data(i, Color(sorte.randf(), sorte.randf(), sorte.randf(), 0))
+		malhas.append(mm)
+		_plateia.append(mm)
+		_multidao(mm, _gente[v], onde_por)
+	for l in melhores:
+		l.malha = malhas[l.molde]
+	return melhores
 
 
 func _multidao(mm: MultiMesh, material: Material, pai: Node = self) -> void:
@@ -544,8 +582,11 @@ func por_cenario(nome: String) -> void:
 		_cercas[qual] = MultiMeshInstance3D.new()
 		add_child(_cercas[qual])
 		_cercar(_cercas[qual], "cerca_" + CENARIOS[qual])
+		_entornos[qual] = Node3D.new()
+		add_child(_entornos[qual])
+		_rodear(_entornos[qual], ENTORNO[qual])
 	for i in 3:
-		for x in [_enfeites[i], _pecas[i], _chaos[i], _cercas[i]]:
+		for x in [_enfeites[i], _pecas[i], _chaos[i], _cercas[i], _entornos[i]]:
 			if x:
 				x.visible = i == qual
 
@@ -564,6 +605,20 @@ func _trazer(onde: Node3D, peca: String) -> void:
 	var cena: PackedScene = await Figuras.peca(peca, self)
 	if cena:
 		onde.add_child(cena.instantiate())
+
+
+## As duas peças das pontas da arquibancada, viradas para o palco, e os painéis da parede.
+func _rodear(onde: Node3D, pecas: Array) -> void:
+	for i in 3:
+		var p := Node3D.new()
+		p.scale = Vector3.ONE * Boneco.ESCALA
+		onde.add_child(p)
+		if i < 2:
+			p.position = Vector3([-3.75, 3.75][i], FUNDO_CERCA, 2.75)
+			p.rotation.y = [0.95, -0.95][i]
+		else:
+			p.position.y = 2.95
+		_trazer(p, pecas[i])
 
 
 ## Repete o módulo da cerca em volta do palco.
@@ -715,6 +770,8 @@ func ajustar(retrato: bool) -> void:
 			"sala": [Vector3(0, 2.9, 6.0), Vector3(0, 0.6, 0), 38.0, Vector2(0, -1.05)],
 			"jogo": [Vector3(0, 3.3, 4.7), Vector3(0, 0.6, 0), 36.0, Vector2(0, -0.20)],
 			"telao": [Vector3(0, 3.3, 4.7), Vector3(0, 0.6, 0), 36.0, Vector2(0, -0.20)],
+			"publico_0": [Vector3(-6.3, 3.2, -1.2), Vector3(0.2, 0.7, 0.1), 34.0, Vector2.ZERO],
+			"publico_1": [Vector3(6.2, 3.3, -2.3), Vector3(-0.2, 0.7, 0.2), 34.0, Vector2.ZERO],
 			"editor": [Vector3(0, 2.3, 0.5), Vector3(0, 0.55, 0.1), 38.0, Vector2.ZERO],
 			"roleta": [Vector3(0, 2.5, 3.1), Vector3(0, 2.75, -1.5), 32.0, Vector2(0, -0.25)],
 			"podio": [Vector3(0, 1.9, 7.4), Vector3(0, 0.95, -0.4), 27.0, Vector2(0, -0.55)],
@@ -726,6 +783,9 @@ func ajustar(retrato: bool) -> void:
 			"jogo": [Vector3(0, 3.1, 5.9), Vector3(0, 0.6, 0), 33.0, Vector2(-0.80, -0.40)],
 			# Com o QR code no canto e todo mundo sentado, a câmera recua.
 			"telao": [Vector3(0, 3.5, 7.0), Vector3(0, 0.6, 0), 33.0, Vector2(0.06, -0.52)],
+			# De dentro da arquibancada, por cima das cabeças: é assim que a plateia vê o palco.
+			"publico_0": [Vector3(-6.3, 2.95, -1.2), Vector3(0.6, 0.62, 0.15), 40.0, Vector2(0.0, -0.10)],
+			"publico_1": [Vector3(6.2, 3.1, -2.3), Vector3(-0.8, 0.72, 0.4), 42.0, Vector2(0.0, -0.10)],
 			"editor": [Vector3(0, 2.1, 0.35), Vector3(0, 0.55, 0.0), 40.0, Vector2.ZERO],
 			"roleta": [Vector3(0, 2.4, 3.9), Vector3(0, 2.75, -1.5), 32.0, Vector2(0, -0.05)],
 			"podio": [Vector3(0, 1.9, 7.4), Vector3(0, 0.95, -0.4), 32.0, Vector2(1.02, 0.50)],
@@ -757,6 +817,9 @@ func _por_objetos() -> void:
 
 
 func olhar(vista: String) -> void:
+	# Um corte para a plateia não é desfeito só porque o estado chegou de novo.
+	if _vista.begins_with("publico") and _so_olha and _corte > 0.0 and vista in ["sala", "jogo"] and _fase in CORTES and not _rodando and not _no_podio:
+		return
 	if vista == "jogo" and _so_olha:
 		vista = "telao"
 	if vista in ["jogo", "telao"] and (_rodando or _no_podio):
@@ -771,6 +834,16 @@ func olhar(vista: String) -> void:
 	_letreiro.visible = vista == "inicio" or vista == "sala" and not _retrato
 	_para = _vistas[vista]
 	_passo = 0.0
+	# Para dentro da plateia a câmera corta, em vez de atravessar as cabeças.
+	var publico := vista.begins_with("publico")
+	if publico or _gente_da_frente and _gente_da_frente.visible:
+		_passo = 1.0
+	if publico and not _gente_da_frente:
+		_gente_da_frente = Node3D.new()
+		add_child(_gente_da_frente)
+		_encher(_gente_da_frente, deg_to_rad(84.0), PI / 2, 6, 11)
+	if _gente_da_frente:
+		_gente_da_frente.visible = publico
 
 
 func _agora() -> Array:
@@ -804,11 +877,30 @@ func _process(delta: float) -> void:
 	camera.v_offset = v[3].y + _descida
 	_objetos.get_node("Vela/Fogo").scale = Vector3(1.0, 1.0 + 0.12 * sin(_tempo * 9.0) + 0.08 * sin(_tempo * 13.7), 1.0)
 	_festa = maxf(0.0, _festa - delta / 3.0)
-	_gente.set_shader_parameter("festa", smoothstep(0.0, 0.5, _festa))
+	for m in _gente:
+		m.set_shader_parameter("festa", smoothstep(0.0, 0.5, _festa))
 	_apressar()
+	_cortar(delta)
 	if _no_podio:
 		_festejar()
 	_espiar()
+
+
+## Na tela de palco, enquanto não há o que ler, a câmera mostra o palco de dentro da plateia.
+func _cortar(delta: float) -> void:
+	if not _so_olha or _rodando or _no_podio:
+		return
+	_corte -= delta
+	if _vista.begins_with("publico"):
+		if _corte <= 0.0 or _fase not in CORTES:
+			_corte = 16.0
+			olhar("jogo" if _fase != "" else "sala")
+	elif _fase not in CORTES:
+		_corte = 5.0
+	elif _corte <= 0.0:
+		_corte = 8.0
+		_lado = 1 - _lado
+		olhar("publico_%d" % _lado)
 
 
 ## De vez em quando alguém tira os olhos das cartas e espia a mesa.
@@ -825,6 +917,12 @@ func _espiar() -> void:
 		var t := _tempo + fase
 		var espia := smoothstep(0.55, 0.75, sin(t * 0.43) * sin(t * 0.27 + fase))
 		p.no.olhar = Vector2(sin(floorf(t * 0.4) * 12.9) * 0.55 * espia, lerpf(-0.14, 0.0, espia))
+
+
+## O gesto que alguém da mesa pediu. Quem joga neste aparelho é a câmera, e só vê o dos outros.
+func gesticular(id: int, qual: int) -> void:
+	if _pessoas.has(id):
+		_pessoas[id].no.gesticular(qual, _tremer)
 
 
 ## Quem está demorando vira assunto: primeiro a mesa encara, depois começa a bater.
@@ -1325,6 +1423,19 @@ func _por_raios(c: Node3D, nivel: int) -> void:
 	r.position = Vector3(centro.x * CARTA_L * PASSA.x, -centro.y * CARTA_A * PASSA.y, -0.0005)
 
 
+## Quem está falando no microfone mexe a boca e o corpo.
+func ouvir(quem: Dictionary) -> void:
+	for id in _pessoas:
+		var fala := quem.has(id)
+		if fala != _falam.has(id):
+			if fala:
+				_falam[id] = true
+				_pessoas[id].no.tocar("falando")
+			else:
+				_falam.erase(id)
+				_pessoas[id].no.tocar("parado")
+
+
 func _olhares(e: Dictionary) -> void:
 	var vencedores: Array = e.vencedores.map(func(v: Variant) -> int: return int(v))
 	var acabou: bool = e.fase in ["resultado", "fim"]
@@ -1332,7 +1443,7 @@ func _olhares(e: Dictionary) -> void:
 		var p: Dictionary = _pessoas[id]
 		# Quem julga lê as respostas em voz alta.
 		if not acabou:
-			p.no.tocar("falando" if e.fase in ["revelando", "julgando"] and e.juiz != null and id == int(e.juiz) else "parado")
+			p.no.tocar("falando" if e.fase in ["revelando", "julgando"] and e.juiz != null and id == int(e.juiz) or _falam.has(id) else "parado")
 		var alvo := Vector3(0, TAMPO, 0.15)
 		if acabou and not vencedores.is_empty():
 			var v: int = vencedores[0]

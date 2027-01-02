@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WebSocket } from 'ws';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { WebSocket, WebSocketServer } from 'ws';
 import { Sala } from '../jogo.js';
-import { Plateia, maisVotado, MAX_PLATEIA } from '../plateia.js';
+import { Plateia, maisVotado, entender, LUGARES } from '../plateia.js';
+import { Twitch, limparCanal, lerLinha } from '../twitch.js';
 import { criarServidor } from '../server.js';
 import { BARALHOS } from '../baralhos.js';
 
@@ -17,32 +22,57 @@ const jogarTodos = (s) => {
   for (const j of [...s.jogadores]) if (s.fase === 'jogando' && j.id !== s.juiz) s.jogar(j.id, j.mao.slice(0, s.quantas()).map((c) => c.id));
 };
 
-test('plateia: quem chega senta no menor lugar vago, e volta para o mesmo com o token', () => {
+test('chat: letra vota na regra, número na resposta, e conversa normal não faz nada', () => {
+  assert.deepEqual(entender(' B '), { oque: 'regra', n: 1 });
+  assert.deepEqual(entender('!a'), { oque: 'regra', n: 0 });
+  assert.deepEqual(entender('a \u{e0000}'), { oque: 'regra', n: 0 }); // o 7TV põe isso para repetir mensagem
+  assert.deepEqual(entender('3'), { oque: 'favorita', n: 2 });
+  assert.deepEqual(entender('10'), { oque: 'favorita', n: 9 });
+  assert.deepEqual(entender('!jogar 4821'), { oque: 'jogar', senha: '4821' });
+  assert.deepEqual(entender('!JOGAR'), { oque: 'jogar', senha: null });
+  for (const [t, tipo] of [['!tomate', 'tomate'], ['🍅🍅', 'tomate'], ['kkkkkkk', 'riso'], ['KEKW', 'riso'], ['buuuu', 'vaia'], ['👏👏👏', 'aplauso'], ['🌹', 'flor']]) assert.deepEqual(entender(t), { oque: 'reagir', tipo }, t);
+  for (const t of ['', 'd', '0', '11', 'a carta 3', 'kk', 'tomate', '!comandos', 'x'.repeat(500), null]) assert.equal(entender(t), null, t);
+});
+
+test('o nome do canal pode vir com @, com o endereço, e nunca com outra coisa dentro', () => {
+  for (const t of ['Gaules', '@gaules', 'https://www.twitch.tv/gaules?x=1', 'twitch.tv/gaules/']) assert.equal(limparCanal(t), 'gaules', t);
+  for (const t of ['', 'ab', 'a b c d', 'gaules\r\nJOIN #outro', 'ação', null]) assert.equal(limparCanal(t), null, t);
+  const l = lerLinha('@display-name=Ana;user-id=7 :ana!ana@ana.tmi.twitch.tv PRIVMSG #canal :oi: tudo bem?');
+  assert.deepEqual([l.de, l.comando, l.texto, l.tags['user-id']], ['ana', 'PRIVMSG', 'oi: tudo bem?', '7']);
+  assert.deepEqual([lerLinha('PING :tmi.twitch.tv').comando, lerLinha('PING :tmi.twitch.tv').texto], ['PING', 'tmi.twitch.tv']);
+});
+
+test('plateia: cada um tem o seu lugar, e quem sumiu dá a vez', () => {
   const p = new Plateia();
-  const [a, b, c] = ['Ana', 'Beto', 'Caio'].map((n) => p.entrar(n));
-  assert.deepEqual([a.lugar, b.lugar, c.lugar], [0, 1, 2]);
-  p.sair(b.id);
-  assert.equal(p.entrar('Duda').lugar, 1);
-  assert.equal(p.entrar('outro nome', a.token), a);
-  assert.throws(() => p.entrar('  '));
-  while (p.total < MAX_PLATEIA) p.entrar('X');
-  assert.throws(() => p.entrar('Y'), /cheia/);
-  assert.equal(p.entrar('', c.token), c);
+  p.ligar('canal');
+  const a = p.chegar('10', 'Ana', 0);
+  assert.equal(p.chegar('10', 'Ana', 5), a);
+  assert.equal(new Plateia().chegar('10', 'outra').vulto, a.vulto, 'o boneco é sempre o mesmo');
+  for (let i = 1; i < LUGARES; i++) p.chegar(`x${i}`, 'X', 1_000);
+  assert.equal(p.chegar('cheio', 'Y', 2_000).lugar, null);
+  assert.equal(p.chegar('tarde', 'Z', 21 * 60_000).lugar, 0);
+  assert.equal(a.lugar, null);
+  assert.equal(p.total, LUGARES + 2);
+  p.assistindo = 900;
+  assert.equal(p.total, 900);
+  p.desligar();
+  assert.deepEqual([p.total, p.sentadas.size, p.canal], [0, 0, null]);
 });
 
 test('plateia: a favorita ganha 1 ponto além do que o juiz escolheu, e o voto é secreto até lá', () => {
   const s = montar(4);
-  const gente = ['a', 'b', 'c'].map((n) => s.plateia.entrar(n));
+  s.plateia.ligar('canal');
+  for (const n of ['a', 'b', 'c']) s.plateia.chegar(n, n);
   s.iniciar(1);
-  assert.throws(() => s.votarFavorita(gente[0].id, 0));
+  assert.equal(s.votarFavorita('a', 0), false);
   jogarTodos(s);
   const [um, dois] = s.ordem;
-  s.votarFavorita(gente[0].id, 0);
-  s.votarFavorita(gente[0].id, 1); // trocou de ideia
-  s.votarFavorita(gente[1].id, 1);
-  s.votarFavorita(gente[2].id, 0);
-  assert.throws(() => s.votarFavorita(gente[2].id, 9));
-  for (const e of [s.estadoPara(s.juiz), s.estadoPlateia()]) assert.ok(e.jogadas.every((j) => !('favorita' in j) && !('autor' in j)));
+  s.votarFavorita('a', 0);
+  s.votarFavorita('a', 1); // trocou de ideia
+  s.votarFavorita('b', 1);
+  s.votarFavorita('c', 0);
+  assert.equal(s.votarFavorita('c', 9), false);
+  for (const e of [s.estadoPara(s.juiz), s.estadoPara()]) assert.ok(e.jogadas.every((j) => !('favorita' in j) && !('autor' in j)));
   s.escolher(s.juiz, 0);
   assert.equal(s.achar(um).pontos, 1);
   assert.equal(s.achar(dois).pontos, 1);
@@ -58,150 +88,40 @@ test('plateia: sai um sorteio entre os empatados, e sem voto não sai nada', () 
   assert.deepEqual(vistos, new Set(['x', 'y']));
 });
 
-test('plateia: a regra mais votada é a da próxima rodada, e a mesa espera os votos', () => {
+test('plateia: a regra votada durante a rodada é a da próxima, somando o chat e a enquete', () => {
   const s = montar(3);
   s.iniciar(1);
+  assert.equal(s.plateia.urna, null, 'sem a Twitch ligada não há votação');
+  s.plateia.ligar('canal');
   jogarTodos(s);
   s.escolher(s.juiz, 0);
-  assert.equal(s.plateia.urna, null, 'sem ninguém assistindo não há votação');
   s.proxima(1);
-
-  const [a, b] = [s.plateia.entrar('a'), s.plateia.entrar('b')];
-  jogarTodos(s);
-  s.escolher(s.juiz, 0);
-  const { urna } = s.estadoPlateia();
+  const { urna } = s.estadoPara();
   assert.equal(new Set(urna.map((r) => r.id)).size, 3);
   assert.ok(urna.every((r) => r.nome && r.texto));
-  s.plateia.votarRegra(a.id, urna[2].id);
-  assert.throws(() => s.plateia.votarRegra(a.id, 'inventada'));
-  assert.throws(() => s.proxima(1), /votando/);
-  s.plateia.votarRegra(b.id, urna[2].id);
+  for (const n of ['a', 'b', 'c']) s.plateia.chegar(n, n);
+  assert.equal(s.plateia.votarRegra('a', 0), true);
+  s.plateia.votarRegra('a', 2);
+  s.plateia.votarRegra('b', 1);
+  s.plateia.votarRegra('c', 1);
+  assert.equal(s.plateia.votarRegra('a', 7), false);
+  s.plateia.urna.enquete = [0, 0, 5];
+  assert.deepEqual(s.plateia.contarUrna(), [0, 2, 6]);
+  jogarTodos(s);
+  if (s.fase === 'julgando') s.escolher(s.juiz, 0);
   s.proxima(1);
   assert.equal(s.regra, urna[2].id);
   assert.equal(s.estadoPara(1).regraDaPlateia, true);
+  assert.notDeepEqual(s.plateia.urna.opcoes, null);
 });
 
 test('plateia: cada pessoa reage uma vez de cada vez, e só com o que existe', () => {
   const p = new Plateia();
-  const a = p.entrar('a');
-  assert.equal(p.reagir(a.id, 'pedra'), false);
-  assert.equal(p.reagir(a.id, 'tomate'), true);
-  assert.equal(p.reagir(a.id, 'flor'), false);
-  a.reagiu = 0;
-  assert.equal(p.reagir(a.id, 'flor'), true);
-});
-
-test('pela rede: assistir, votar, jogar tomate, perder a conexão e ser posto para fora', { timeout: 10_000 }, async () => {
-  const srv = criarServidor({ tempoRevelar: 5, toleranciaPlateia: 60, pausaRobo: 1, tempoRoleta: 0 });
-  await new Promise((r) => srv.listen(0, r));
-  const base = `127.0.0.1:${srv.address().port}`;
-  const abrir = async (m, origin) => {
-    const ws = new WebSocket(`ws://${base}/ws`, { origin });
-    const c = { ws, msgs: [], mandar: (x) => ws.send(JSON.stringify(x)) };
-    c.esperar = async (f) => { for (;;) { const m = c.msgs.find(f); if (m) return m; await new Promise((r) => setTimeout(r, 5)); } };
-    ws.on('message', (d) => c.msgs.push(JSON.parse(d)));
-    await new Promise((r) => ws.on('open', r));
-    c.mandar(m);
-    return c;
-  };
-  const ana = await abrir({ t: 'criar', nome: 'Ana' }, 'https://velorio.exemplo');
-  const { codigo, plateia } = await ana.esperar((m) => m.t === 'entrou');
-  assert.equal(plateia.url, `https://velorio.exemplo/p/${codigo}`);
-  assert.ok(plateia.qr.length >= 21 && plateia.qr.every((l) => l.length === plateia.qr.length));
-
-  const pagina = await fetch(`http://${base}/p/${codigo}`);
-  assert.match(await pagina.text(), /Plateia do Velório/);
-  assert.equal((await fetch(`http://${base}/plateia/comum.webp`)).headers.get('content-type'), 'image/webp');
-
-  let bia = await abrir({ t: 'assistir', codigo: codigo.toLowerCase(), nome: 'Bia' });
-  const { token, lugar } = await bia.esperar((m) => m.t === 'sentou');
-  const palco = await bia.esperar((m) => m.t === 'palco');
-  assert.ok(!('mao' in palco));
-  assert.deepEqual((await ana.esperar((m) => m.t === 'plateia' && m.total === 1)).gente[0].slice(0, 2), [lugar, 'Bia']);
-  bia.mandar({ t: 'iniciar' }); // a plateia não manda na mesa
-  bia.mandar({ t: 'reagir', tipo: 'tomate' });
-  assert.deepEqual((await ana.esperar((m) => m.t === 'reacoes')).lista, [[lugar, 'tomate', 1]]);
-
-  bia.ws.close();
-  await new Promise((r) => setTimeout(r, 20));
-  bia = await abrir({ t: 'assistir', codigo, token });
-  assert.equal((await bia.esperar((m) => m.t === 'sentou')).nome, 'Bia');
-
-  ana.mandar({ t: 'robo' }); ana.mandar({ t: 'robo' }); ana.mandar({ t: 'iniciar' });
-  const e = await ana.esperar((m) => m.t === 'estado' && m.fase !== 'lobby');
-  assert.equal(e.fase === 'jogando' || e.fase === 'passando' || e.fase === 'votando' || e.fase === 'julgando', true);
-  ana.ws.close();
-  bia.ws.close();
-  srv.encerrar();
-
-  const outro = criarServidor({ tempoRevelar: 5, pasta: 'nao-existe' });
-  await new Promise((r) => outro.listen(0, r));
-  const ws = new WebSocket(`ws://127.0.0.1:${outro.address().port}/ws`);
-  await new Promise((r) => ws.on('open', r));
-  const acabou = new Promise((r) => ws.on('message', (d) => r(JSON.parse(d))));
-  ws.send(JSON.stringify({ t: 'assistir', codigo: 'ZZZZ', nome: 'Bia' }));
-  assert.equal((await acabou).t, 'acabou');
-  outro.encerrar();
-});
-
-test('pela rede: fechar a plateia manda todo mundo embora e ninguém mais entra', { timeout: 5_000 }, async () => {
-  const srv = criarServidor({ tempoRevelar: 5, pasta: 'nao-existe' });
-  await new Promise((r) => srv.listen(0, r));
-  const abrir = () => new Promise((ok) => { const ws = new WebSocket(`ws://127.0.0.1:${srv.address().port}/ws`); ws.on('open', () => ok(ws)); });
-  const receber = (ws, t) => new Promise((ok) => ws.on('message', (d) => { const m = JSON.parse(d); if (m.t === t) ok(m); }));
-  const ana = await abrir();
-  const entrou = receber(ana, 'entrou');
-  ana.send(JSON.stringify({ t: 'criar', nome: 'Ana' }));
-  const { codigo } = await entrou;
-  const bia = await abrir();
-  const sentou = receber(bia, 'sentou'), fora = receber(bia, 'acabou');
-  bia.send(JSON.stringify({ t: 'assistir', codigo, nome: 'Bia' }));
-  await sentou;
-  ana.send(JSON.stringify({ t: 'config', plateia: false }));
-  await fora;
-  const caio = await abrir();
-  const erro = receber(caio, 'erro');
-  caio.send(JSON.stringify({ t: 'assistir', codigo, nome: 'Caio' }));
-  assert.match((await erro).msg, /fechada/);
-  srv.encerrar();
-});
-
-// Uma conexão em que cada espera começa onde a anterior parou.
-async function cliente(porta, primeira) {
-  const ws = new WebSocket(`ws://127.0.0.1:${porta}/ws`);
-  const msgs = [];
-  ws.on('message', (d) => msgs.push(JSON.parse(d)));
-  await new Promise((r) => ws.on('open', r));
-  const mandar = (m) => ws.send(JSON.stringify(m));
-  mandar(primeira);
-  const esperar = async (f) => { for (;;) { const i = msgs.findIndex(f); if (i >= 0) return msgs.splice(0, i + 1).at(-1); await new Promise((r) => setTimeout(r, 5)); } };
-  return { mandar, esperar };
-}
-
-test('a tela de palco vê a mesa toda e nenhuma mão', { timeout: 5_000 }, async () => {
-  const srv = criarServidor({ tempoRevelar: 5, pasta: 'nao-existe', tempoRoleta: 0 });
-  await new Promise((r) => srv.listen(0, r));
-  const porta = srv.address().port;
-  const abrir = (m) => cliente(porta, m);
-  const ana = await abrir({ t: 'criar', nome: 'Ana' });
-  const { codigo } = await ana.esperar((m) => m.t === 'entrou');
-  const r = await fetch(`http://127.0.0.1:${porta}/tv/${codigo.toLowerCase()}`, { redirect: 'manual' });
-  assert.equal(r.status, 302);
-  assert.equal(r.headers.get('location'), `/?palco=${codigo}`);
-
-  const tv = await abrir({ t: 'telao', codigo });
-  assert.match((await tv.esperar((m) => m.t === 'telao')).plateia.url, new RegExp(`/p/${codigo}$`));
-  tv.mandar({ t: 'iniciar' }); // a tela de palco não manda em nada
-  ana.mandar({ t: 'robo' }); ana.mandar({ t: 'robo' }); ana.mandar({ t: 'iniciar' });
-  const minha = await ana.esperar((m) => m.t === 'estado' && m.fase !== 'lobby');
-  const dela = await tv.esperar((m) => m.t === 'estado' && m.fase !== 'lobby');
-  assert.equal(minha.mao.length, 7);
-  assert.deepEqual(dela.mao, []);
-  assert.equal(dela.eu, 0);
-  assert.equal(dela.jogadores.length, 3);
-  const nada = await abrir({ t: 'telao', codigo: 'ZZZZ' });
-  await nada.esperar((m) => m.t === 'expirou');
-  srv.encerrar();
+  p.chegar('a', 'a');
+  assert.equal(p.reagir('a', 'pedra'), false);
+  assert.equal(p.reagir('a', 'tomate', 10_000), true);
+  assert.equal(p.reagir('a', 'flor', 10_500), false);
+  assert.equal(p.reagir('a', 'flor', 20_000), true);
 });
 
 test('a tela de palco não mostra quem jogou cada carta nem com a regra "Sem segredo"', () => {
@@ -213,49 +133,194 @@ test('a tela de palco não mostra quem jogou cada carta nem com a regra "Sem seg
   assert.ok(s.estadoPara().jogadas.every((j) => !('autor' in j)));
 });
 
-test('subir ao palco: quem levantou a mão é chamado e senta na mesa', { timeout: 5_000 }, async () => {
-  const srv = criarServidor({ tempoRevelar: 5, pasta: 'nao-existe', tempoSubir: 150 });
+// --- Pela rede, com uma Twitch de mentira ---
+
+// Uma conexão em que cada espera começa onde a anterior parou.
+async function cliente(porta, primeira) {
+  const ws = new WebSocket(`ws://127.0.0.1:${porta}/ws`);
+  const msgs = [];
+  ws.on('message', (d) => msgs.push(JSON.parse(d)));
+  await new Promise((r) => ws.on('open', r));
+  const mandar = (m) => ws.send(JSON.stringify(m));
+  mandar(primeira);
+  const esperar = async (f) => { for (;;) { const i = msgs.findIndex(f); if (i >= 0) return msgs.splice(0, i + 1).at(-1); await new Promise((r) => setTimeout(r, 5)); } };
+  return { ws, mandar, esperar };
+}
+
+async function falsaTwitch() {
+  const f = { pedidos: [], acesso: 'a1', renova: 'r1', autorizou: false, afiliado: true, irc: null, sessoes: [] };
+  const srv = http.createServer(async (req, res) => {
+    let corpo = '';
+    for await (const p of req) corpo += p;
+    const url = new URL(req.url, 'http://x');
+    const rota = `${req.method} ${url.pathname}`;
+    const dados = req.headers['content-type']?.includes('json') ? JSON.parse(corpo) : Object.fromEntries(new URLSearchParams(corpo));
+    f.pedidos.push([rota, dados]);
+    const r = (status, o) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(o));
+    if (rota === 'POST /oauth2/device') return r(200, { device_code: 'dc', expires_in: 60, interval: 0.02, user_code: 'ABCD', verification_uri: 'https://www.twitch.tv/activate' });
+    if (rota === 'POST /oauth2/token') {
+      if (dados.grant_type === 'refresh_token') {
+        if (dados.refresh_token !== f.renova) return r(400, { status: 400, message: 'Invalid refresh token' });
+        Object.assign(f, { acesso: f.acesso + 'x', renova: f.renova + 'x' });
+      } else if (!f.autorizou) return r(400, { status: 400, message: 'authorization_pending' });
+      return r(200, { access_token: f.acesso, refresh_token: f.renova, expires_in: 14400 });
+    }
+    if (rota === 'POST /oauth2/revoke') return r(200, {});
+    if (req.headers.authorization !== `Bearer ${f.acesso}` || req.headers['client-id'] !== 'jogo') return r(401, { status: 401 });
+    if (rota === 'GET /helix/users') return r(200, { data: [{ id: '77', login: 'dona_da_live', display_name: 'Dona_da_Live' }] });
+    if (rota === 'GET /helix/streams') return r(200, { data: [{ viewer_count: 321 }] });
+    if (rota === 'POST /helix/polls') return f.afiliado ? r(200, { data: [{ id: 'enq' }] }) : r(403, {});
+    return r(200, { data: [{}] });
+  });
+  const irc = new WebSocketServer({ noServer: true }), es = new WebSocketServer({ noServer: true });
+  srv.on('upgrade', (req, s, c) => { const w = req.url === '/irc' ? irc : es; w.handleUpgrade(req, s, c, (ws) => w.emit('connection', ws)); });
+  irc.on('connection', (ws) => ws.on('message', (d) => {
+    const canal = String(d).match(/^JOIN #(\w+)/)?.[1];
+    if (canal && canal !== 'vazio') { f.irc = ws; ws.send(`@room-id=1;slow=0 :tmi.twitch.tv ROOMSTATE #${canal}\r\n`); }
+  }));
+  es.on('connection', (ws) => { f.sessoes.push(ws); ws.send(JSON.stringify({ metadata: { message_type: 'session_welcome' }, payload: { session: { id: `s${f.sessoes.length}`, keepalive_timeout_seconds: 10 } } })); });
   await new Promise((r) => srv.listen(0, r));
-  const abrir = (m) => cliente(srv.address().port, m);
-  const ana = await abrir({ t: 'criar', nome: 'Ana' });
-  const { codigo } = await ana.esperar((m) => m.t === 'entrou');
-  const bia = await abrir({ t: 'assistir', codigo, nome: 'Bia' });
-  const caio = await abrir({ t: 'assistir', codigo, nome: 'Caio' });
-  await bia.esperar((m) => m.t === 'sentou'); await caio.esperar((m) => m.t === 'sentou');
-  ana.mandar({ t: 'chamar', id: 1 }); // ainda sem a mão levantada
-  assert.match((await ana.esperar((m) => m.t === 'erro')).msg, /fila/);
+  const b = `127.0.0.1:${srv.address().port}`;
+  f.enderecos = { irc: `ws://${b}/irc`, eventsub: `ws://${b}/es`, id: `http://${b}/oauth2`, api: `http://${b}/helix` };
+  f.falar = (id, nome, texto) => f.irc.send(`@display-name=${nome};user-id=${id} :${nome.toLowerCase()}!x@y PRIVMSG #canal :${texto}\r\n`);
+  f.evento = (type, event) => f.sessoes.at(-1).send(JSON.stringify({ metadata: { message_type: 'notification' }, payload: { subscription: { type }, event } }));
+  f.fechar = () => { for (const w of [irc, es]) { for (const c of w.clients) c.terminate(); w.close(); } srv.closeAllConnections(); srv.close(); };
+  f.ate = async (c) => { while (!c()) await new Promise((r) => setTimeout(r, 5)); };
+  return f;
+}
 
-  bia.mandar({ t: 'quero', sim: true });
-  await ana.esperar((m) => m.t === 'plateia' && m.maos.length === 1);
-  caio.mandar({ t: 'quero', sim: true });
-  const { maos } = await ana.esperar((m) => m.t === 'plateia' && m.maos.length === 2);
-  assert.deepEqual(maos.map((x) => x[1]), ['Bia', 'Caio']);
+async function ligar(f, opcoes = {}) {
+  const srv = criarServidor({ tempoRevelar: 5, pausaRobo: 1, tempoRoleta: 0, pausaResultado: 20, pasta: 'nao-existe', twitch: new Twitch({ id: 'jogo', enderecos: f.enderecos }), ...opcoes });
+  await new Promise((r) => srv.listen(0, r));
+  return { srv, porta: srv.address().port, fim: () => { srv.encerrar(); f.fechar(); } };
+}
 
-  ana.mandar({ t: 'chamar', id: maos[0][0] });
-  const { token } = await bia.esperar((m) => m.t === 'subiu');
-  const e = await ana.esperar((m) => m.t === 'estado' && m.jogadores.length === 2);
-  assert.deepEqual([e.jogadores[1].nome, e.jogadores[1].subindo, e.jogadores[1].online], ['Bia', true, false]);
-  const jogo = await abrir({ t: 'voltar', codigo, token });
-  await jogo.esperar((m) => m.t === 'entrou');
-  const f = await ana.esperar((m) => m.t === 'estado' && m.jogadores[1]?.online);
-  assert.equal(f.jogadores[1].subindo, false);
-
-  // Quem é chamado e não aparece perde o lugar; quem apareceu fica.
-  ana.mandar({ t: 'chamar', id: maos[1][0] });
-  await ana.esperar((m) => m.t === 'estado' && m.jogadores.length === 3);
-  const g = await ana.esperar((m) => m.t === 'estado' && m.jogadores.length === 2 && m.jogadores[1].online);
-  assert.equal(g.jogadores[1].nome, 'Bia');
-  srv.encerrar();
+test('só com o nome do canal: o chat senta na arquibancada, vota, joga tomate e sai quando desliga', { timeout: 10_000 }, async () => {
+  const f = await falsaTwitch();
+  const { porta, fim } = await ligar(f);
+  const ana = await cliente(porta, { t: 'criar', nome: 'Ana' });
+  await ana.esperar((m) => m.t === 'entrou');
+  ana.mandar({ t: 'twitch', canal: 'twitch.tv/Canal' });
+  assert.equal((await ana.esperar((m) => m.t === 'plateia' && m.canal)).canal, 'canal');
+  f.falar('5', 'Bia', 'oi gente');
+  const { gente, conta } = await ana.esperar((m) => m.t === 'plateia' && m.total === 1);
+  assert.deepEqual([gente[0].slice(0, 2), conta], [[0, 'Bia'], false]);
+  f.falar('5', 'Bia', '!tomate');
+  assert.deepEqual((await ana.esperar((m) => m.t === 'reacoes')).lista, [[0, 'tomate', 1]]);
+  ana.mandar({ t: 'robo' }); ana.mandar({ t: 'robo' }); ana.mandar({ t: 'iniciar' });
+  const e = await ana.esperar((m) => m.t === 'estado' && m.fase !== 'lobby');
+  assert.equal(e.urna.length, 3);
+  f.falar('5', 'Bia', 'b');
+  assert.deepEqual((await ana.esperar((m) => m.t === 'urna' && m.votos[1])).votos, [0, 1, 0]);
+  ana.mandar({ t: 'twitch', sair: true });
+  assert.equal((await ana.esperar((m) => m.t === 'plateia' && !m.canal)).total, 0);
+  fim();
 });
 
-test('só dá para levantar a mão e chamar fora da partida', () => {
-  const s = montar(3);
-  const p = s.plateia.entrar('Bia');
-  s.pedirParaJogar(p, true);
-  assert.throws(() => s.chamar(2, p), /criou a sala/);
-  s.iniciar(1);
-  assert.equal(p.quer, 0);
-  assert.throws(() => s.pedirParaJogar(p, true), /acabar/);
-  p.quer = 1;
-  assert.throws(() => s.chamar(1, p), /antes de começar/);
+test('canal que não existe avisa quem criou a sala, e só essa pessoa liga a Twitch', { timeout: 15_000 }, async () => {
+  const f = await falsaTwitch();
+  const { porta, fim } = await ligar(f);
+  const ana = await cliente(porta, { t: 'criar', nome: 'Ana' });
+  const { codigo } = await ana.esperar((m) => m.t === 'entrou');
+  const bia = await cliente(porta, { t: 'entrar', nome: 'Bia', codigo });
+  bia.mandar({ t: 'twitch', canal: 'canal' });
+  assert.match((await bia.esperar((m) => m.t === 'erro')).msg, /criou a sala/);
+  ana.mandar({ t: 'twitch', canal: 'vazio' });
+  assert.match((await ana.esperar((m) => m.t === 'erro')).msg, /Não achei o canal vazio/);
+  fim();
+});
+
+test('com a conta: login pelo código, chat, avisos, enquete, login vencido e volta pela chave', { timeout: 10_000 }, async () => {
+  const f = await falsaTwitch();
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'twitch-'));
+  const { porta, fim } = await ligar(f, { twitch: new Twitch({ id: 'jogo', pasta, enderecos: f.enderecos }) });
+  const ana = await cliente(porta, { t: 'criar', nome: 'Ana' });
+  assert.equal((await ana.esperar((m) => m.t === 'entrou')).conta, true);
+  ana.mandar({ t: 'twitch', entrar: true });
+  const passo = await ana.esperar((m) => m.t === 'twitch' && m.codigo);
+  assert.deepEqual([passo.codigo, passo.url], ['ABCD', 'https://www.twitch.tv/activate']);
+  f.autorizou = true;
+  const { chave } = await ana.esperar((m) => m.t === 'twitch' && m.chave);
+  const p = await ana.esperar((m) => m.t === 'plateia' && m.canal && m.total === 321);
+  assert.deepEqual([p.canal, p.nome, p.conta], ['dona_da_live', 'Dona_da_Live', true]);
+  const guardado = fs.readdirSync(pasta);
+  assert.equal(guardado.length, 1);
+  assert.ok(!guardado[0].includes(chave));
+
+  f.acesso = 'trocou'; // o login venceu no meio: renova sozinho
+  ana.mandar({ t: 'twitch', enquete: true });
+  ana.mandar({ t: 'robo' }); ana.mandar({ t: 'robo' }); ana.mandar({ t: 'iniciar' });
+  await f.ate(() => f.pedidos.some(([r, d]) => r === 'POST /helix/chat/messages' && /próxima regra/.test(d.message)));
+  await f.ate(() => f.pedidos.some(([r, d]) => r === 'POST /helix/polls' && d.choices.length === 3));
+  await new Promise((r) => setTimeout(r, 30));
+  f.evento('channel.chat.message', { chatter_user_id: '9', chatter_user_name: 'Caio', message: { text: 'a' } });
+  f.evento('channel.poll.progress', { id: 'enq', choices: [{ votes: 4 }, { votes: 0 }, { votes: 1 }] });
+  assert.deepEqual((await ana.esperar((m) => m.t === 'urna' && m.votos[0] === 5)).votos, [5, 0, 1]);
+
+  ana.mandar({ t: 'twitch', sair: true });
+  await ana.esperar((m) => m.t === 'plateia' && !m.canal);
+  await new Promise((r) => setTimeout(r, 1_500));
+  ana.mandar({ t: 'twitch', chave });
+  await ana.esperar((m) => m.t === 'plateia' && m.canal === 'dona_da_live');
+  ana.mandar({ t: 'twitch', sair: true, chave });
+  await f.ate(() => fs.readdirSync(pasta).length === 0 && f.pedidos.some(([r]) => r === 'POST /oauth2/revoke'));
+  fim();
+});
+
+test('entrar pela live: a senha no chat põe na fila, quem criou a sala chama e a pessoa senta', { timeout: 10_000 }, async () => {
+  const f = await falsaTwitch();
+  const { porta, fim } = await ligar(f, { tempoSubir: 150 });
+  const ana = await cliente(porta, { t: 'criar', nome: 'Ana' });
+  await ana.esperar((m) => m.t === 'entrou');
+  const cedo = await cliente(porta, { t: 'fila', canal: 'canal' });
+  assert.match((await cedo.esperar((m) => m.t === 'erro')).msg, /velório aberto/);
+  ana.mandar({ t: 'twitch', canal: 'canal' });
+  await ana.esperar((m) => m.t === 'plateia' && m.canal);
+
+  const bia = await cliente(porta, { t: 'fila', canal: '@Canal' });
+  const caio = await cliente(porta, { t: 'fila', canal: 'canal' });
+  const senhas = [(await bia.esperar((m) => m.senha)).senha, (await caio.esperar((m) => m.senha)).senha];
+  f.falar('5', 'Bia', `!jogar ${senhas[0]}`);
+  assert.equal((await bia.esperar((m) => m.t === 'fila' && m.posicao)).posicao, 1);
+  f.falar('6', 'Caio', `!jogar ${senhas[1]}`);
+  assert.equal((await caio.esperar((m) => m.t === 'fila' && m.posicao)).posicao, 2);
+  const { fila } = await ana.esperar((m) => m.t === 'plateia' && m.fila.length === 2);
+  assert.deepEqual(fila, [['5', 'Bia'], ['6', 'Caio']]);
+
+  ana.mandar({ t: 'chamar', id: '5' });
+  const { token, codigo } = await bia.esperar((m) => m.t === 'subiu');
+  assert.equal((await caio.esperar((m) => m.posicao === 1)).posicao, 1);
+  bia.mandar({ t: 'voltar', codigo, token });
+  await bia.esperar((m) => m.t === 'entrou');
+  const e = await ana.esperar((m) => m.t === 'estado' && m.jogadores[1]?.online);
+  assert.deepEqual([e.jogadores[1].nome, e.jogadores[1].subindo], ['Bia', false]);
+  // Quem é chamado e não aparece perde o lugar; quem apareceu fica.
+  ana.mandar({ t: 'chamar', id: '6' });
+  await ana.esperar((m) => m.t === 'estado' && m.jogadores.length === 3);
+  await ana.esperar((m) => m.t === 'estado' && m.jogadores.length === 2 && m.jogadores[1].online);
+  fim();
+});
+
+test('a tela de palco vê a mesa toda e nenhuma mão', { timeout: 5_000 }, async () => {
+  const srv = criarServidor({ tempoRevelar: 5, pasta: 'nao-existe', tempoRoleta: 0 });
+  await new Promise((r) => srv.listen(0, r));
+  const porta = srv.address().port;
+  const ana = await cliente(porta, { t: 'criar', nome: 'Ana' });
+  const { codigo } = await ana.esperar((m) => m.t === 'entrou');
+  const r = await fetch(`http://127.0.0.1:${porta}/tv/${codigo.toLowerCase()}`, { redirect: 'manual' });
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('location'), `/?palco=${codigo}`);
+  const tv = await cliente(porta, { t: 'telao', codigo });
+  await tv.esperar((m) => m.t === 'telao');
+  tv.mandar({ t: 'iniciar' }); // a tela de palco não manda em nada
+  ana.mandar({ t: 'robo' }); ana.mandar({ t: 'robo' }); ana.mandar({ t: 'iniciar' });
+  const minha = await ana.esperar((m) => m.t === 'estado' && m.fase !== 'lobby');
+  const dela = await tv.esperar((m) => m.t === 'estado' && m.fase !== 'lobby');
+  assert.equal(minha.mao.length, 7);
+  assert.deepEqual(dela.mao, []);
+  assert.equal(dela.eu, 0);
+  assert.equal(dela.jogadores.length, 3);
+  const nada = await cliente(porta, { t: 'telao', codigo: 'ZZZZ' });
+  await nada.esperar((m) => m.t === 'expirou');
+  srv.encerrar();
 });

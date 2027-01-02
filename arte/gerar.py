@@ -72,46 +72,10 @@ def esculpir(nome, forma, minimo, maximo, passo, faces=4000, vizinhos=()):
     print(nome, len(v), "vértices", len(f), "faces")
 
 
-def vulto(cabelo):
-    """Alguém da plateia, visto só como volume. Fica cortado na altura do banco."""
-    def forma(p):
-        q = espelhar(p)
-        d = elipsoide(p, (0, .18, 0), (.175, .30, .13))
-        d = fundir(d, capsula(q, (0, .41, 0), (.155, .385, 0), .075, .068), .05)
-        d = fundir(d, capsula(q, (.190, .37, 0), (.235, .17, -.05), .060, .048), .03)
-        d = fundir(d, capsula(q, (.235, .17, -.05), (.10, .10, -.19), .048, .042), .03)
-        d = fundir(d, capsula(p, (0, .42, 0), (0, .54, -.01), .055, .052), .03)
-        d = fundir(d, elipsoide(p, (0, .635, -.015), (.105, .130, .115)), .02)
-        d = fundir(d, elipsoide(q, (.108, .625, -.005), (.016, .030, .022)), .01)
-        d = fundir(d, elipsoide(p, (0, .615, -.130), (.020, .020, .024)), .012)
-        if cabelo == "coque":
-            d = fundir(d, elipsoide(p, (0, .675, .02), (.118, .115, .115)), .008)
-            d = fundir(d, elipsoide(p, (0, .805, .035), (.062, .056, .062)), .012)
-        elif cabelo == "chapeu":
-            d = fundir(d, elipsoide(p, (0, .700, -.01), (.190, .018, .190)), .008)
-            d = fundir(d, cilindro(p, .69, .815, .112, .100, .03), .012)
-        elif cabelo == "cheio":
-            for i in range(26):
-                t = i / 25
-                a = i * 2.39996
-                raio = np.sqrt(1 - (1 - 1.5 * t) ** 2)
-                d = fundir(d, elipsoide(p, (.120 * raio * np.sin(a), .675 + .125 * (1 - 1.5 * t), .035 + .110 * raio * np.cos(a)), (.050,) * 3), .008)
-        return np.maximum(d, -p[..., 1])
-    return forma
-
-
 # Peças que o boneco veste. Quase todas ficam nas medidas da cabeça; o colar, nas do corpo.
 
 def espelhar(p):
     return np.stack([np.abs(p[..., 0]), p[..., 1], p[..., 2]], -1)
-
-
-def cilindro(p, y0, y1, r0, r1, canto=.012):
-    """Tronco de cone em pé, de quinas arredondadas."""
-    t = np.clip((p[..., 1] - y0) / (y1 - y0), 0, 1)
-    a = np.linalg.norm(p[..., [0, 2]], axis=-1) - (r0 + (r1 - r0) * t) + canto
-    b = np.abs(p[..., 1] - (y0 + y1) / 2) - (y1 - y0) / 2 + canto
-    return np.minimum(np.maximum(a, b), 0) + np.hypot(np.maximum(a, 0), np.maximum(b, 0)) - canto
 
 
 def flor(p):
@@ -132,7 +96,5 @@ PECAS = {
 }
 
 if __name__ == "__main__":
-    for cabelo in ("liso", "coque", "chapeu", "cheio"):
-        PECAS[f"vulto_{cabelo}"] = (vulto(cabelo), (-.33, -.06, -.33), (.33, .92, .33), .014, 1500)
     for nome in sys.argv[1:] or PECAS:
         esculpir(nome, *PECAS[nome])

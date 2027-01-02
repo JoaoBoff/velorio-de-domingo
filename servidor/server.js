@@ -5,19 +5,20 @@ import zlib from 'node:zlib';
 import { createHash, randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { Sala, ErroDeJogo, limpar, limparPerguntas, limparRespostas } from './jogo.js';
+import { Sala, ErroDeJogo, limparPerguntas, limparRespostas } from './jogo.js';
 import { Guardados } from './guardados.js';
 import { Fama } from './fama.js';
 import { BARALHOS } from './baralhos.js';
-import qrcode from 'qrcode-generator';
+import { LUGARES, entender } from './plateia.js';
+import { Twitch, limparCanal } from './twitch.js';
+import { criarVoz } from './voz.js';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
-const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2' };
+const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ogg': 'audio/ogg' };
 const LETRAS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const MAX_SALAS = 300;
 const MAX_IMAGEM = 150 * 1024;
 const MAX_LADO = 1024;
-const LUGARES = 200; // quantas pessoas da plateia aparecem na arquibancada 3D
 const MAX_TELOES = 4; // telas de palco abertas por sala
 const MAX_MEMORIA_IMAGENS = 256 * 1024 * 1024;
 
@@ -43,7 +44,7 @@ function carregarArquivos(pasta) {
     const corpo = fs.readFileSync(path.join(pasta, nome));
     mapa.set('/' + nome, {
       corpo,
-      gzip: ['.png', '.scn', '.webp', '.woff2'].includes(ext) ? null : zlib.gzipSync(corpo, { level: 6 }),
+      gzip: ['.png', '.scn', '.webp', '.woff2', '.ogg'].includes(ext) ? null : zlib.gzipSync(corpo, { level: 6 }),
       tipo: TIPOS[ext] ?? 'application/octet-stream',
       etag: `"${createHash('sha256').update(corpo).digest('hex').slice(0, 20)}"`,
     });
@@ -51,21 +52,10 @@ function carregarArquivos(pasta) {
   return mapa;
 }
 
-// O endereço da plateia, com o QR code em linhas de 0 e 1, para o jogo desenhar.
-function convite(origem, codigo) {
-  const url = `${origem}/p/${codigo}`;
-  const qr = qrcode(0, 'M');
-  qr.addData(url);
-  qr.make();
-  const n = qr.getModuleCount();
-  return { url, qr: Array.from({ length: n }, (_, y) => Array.from({ length: n }, (_, x) => (qr.isDark(y, x) ? 1 : 0)).join('')) };
-}
-
-export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, tempoRevelar, pausaRobo, folga = 1_000, toleranciaPlateia = 60_000, tempoSubir = 120_000, paginas = path.join(AQUI, 'plateia'), pasta = path.join(AQUI, 'public'), arquivoFama = null, pastaGuardados = null } = {}) {
+export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, tempoRevelar, pausaRobo, folga = 1_000, tempoSubir = 120_000, twitch = new Twitch(), pasta = path.join(AQUI, 'public'), arquivoFama = null, pastaGuardados = null } = {}) {
   const guardados = new Guardados(pastaGuardados);
   const fama = new Fama(arquivoFama);
   const arquivos = carregarArquivos(pasta);
-  const daPlateia = carregarArquivos(paginas);
   const salas = new Map();
 
   const memoriaImagens = () => {
@@ -126,10 +116,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     // Endereço curto da tela de palco, para digitar na TV.
     const [, tv] = rota.match(/^\/tv\/([A-Za-z]{4})\/?$/) ?? [];
     if (tv) return res.writeHead(302, { location: `/?palco=${tv.toUpperCase()}` }).end();
-    // A página da plateia é leve e não carrega o jogo: /p/ABCD, com os arquivos em /plateia/.
-    const a = /^\/p\/[A-Za-z]{4}\/?$/.test(rota) ? daPlateia.get('/index.html')
-      : rota.startsWith('/plateia/') ? daPlateia.get(rota.slice('/plateia'.length))
-      : arquivos.get(rota === '/' ? '/index.html' : rota);
+    const a = arquivos.get(rota === '/' ? '/index.html' : rota);
     if (!a || !['GET', 'HEAD'].includes(req.method)) return res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Não achei.');
     const cab = { 'content-type': a.tipo, etag: a.etag, 'cache-control': 'no-cache', vary: 'accept-encoding', 'x-content-type-options': 'nosniff' };
     if (req.headers['if-none-match'] === a.etag) return res.writeHead(304, cab).end();
@@ -139,7 +126,20 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     res.writeHead(200, cab).end(req.method === 'HEAD' ? undefined : corpo);
   });
 
-  const wss = new WebSocketServer({ server: servidor, path: '/ws', maxPayload: 256 * 1024 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 });
+  const voz = criarVoz({
+    achar: (codigo, token) => {
+      const sala = salas.get(codigo);
+      const j = sala?.jogadores.find((x) => x.token === token);
+      return j ? { sala, id: j.id } : null;
+    },
+    mudou: (sala) => contarVozes(sala),
+  });
+  servidor.on('upgrade', (req, socket, cabeca) => {
+    const qual = { '/ws': wss, '/voz': voz }[req.url.split('?')[0]];
+    if (!qual) return socket.destroy();
+    qual.handleUpgrade(req, socket, cabeca, (ws) => qual.emit('connection', ws, req));
+  });
   const enviar = (ws, msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
 
   function difundir(sala) {
@@ -147,14 +147,11 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     const telao = sala.teloes.size > 0;
     for (const [id, ws] of sala.conexoes) if (sala.achar(id)) enviar(ws, { ...sala.estadoPara(id), telao });
     for (const ws of sala.teloes) enviar(ws, sala.estadoPara());
-    mostrarPalco(sala);
+    avisarLive(sala);
     clearTimeout(sala.relogio);
-    clearTimeout(sala.contagem);
     if (sala.fase !== 'resultado') sala.fimDaPausa = 0;
     if (sala.fase === 'resultado') {
-      sala.fimDaPausa ||= Date.now() + Math.max(pausaResultado, sala.plateia.espera());
-      // Quando a votação da plateia acaba, o botão da próxima rodada abre.
-      if (sala.plateia.espera()) sala.contagem = setTimeout(() => difundir(sala), sala.plateia.espera() + 30).unref();
+      sala.fimDaPausa ||= Date.now() + pausaResultado;
       sala.relogio = setTimeout(() => { sala.proxima(); difundir(sala); }, Math.max(0, sala.fimDaPausa - Date.now())).unref();
     } else if (sala.emRodada() && sala.conexoes.size) {
       // A folga deixa chegar a jogada que o cliente manda quando o relógio dele zera.
@@ -162,32 +159,28 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     }
     chamarRobo(sala);
     clearTimeout(sala.faxina);
-    if (!sala.conexoes.size) sala.faxina = setTimeout(() => { clearTimeout(sala.relogio); clearTimeout(sala.robo); clearTimeout(sala.contagem); salas.delete(sala.codigo); fecharPlateia(sala); for (const ws of sala.teloes) { ws.telao = null; enviar(ws, { t: 'expirou' }); } }, vidaSalaVazia).unref();
+    if (!sala.conexoes.size) sala.faxina = setTimeout(() => { clearTimeout(sala.relogio); clearTimeout(sala.robo); salas.delete(sala.codigo); desligarLive(sala); for (const ws of sala.teloes) { ws.telao = null; enviar(ws, { t: 'expirou' }); } }, vidaSalaVazia).unref();
   }
 
-  // --- Plateia ---
+  // --- Plateia: quem assiste à live na Twitch ---
 
-  const paraPlateia = (sala, msg) => {
-    if (!sala.assistindo.size) return;
-    const texto = JSON.stringify(msg);
-    for (const ws of sala.assistindo.values()) if (ws.readyState === 1) ws.send(texto);
-  };
   const paraMesa = (sala, msg) => { for (const ws of [...sala.conexoes.values(), ...sala.teloes]) enviar(ws, msg); };
-  const mostrarPalco = (sala) => { if (sala.assistindo.size) paraPlateia(sala, sala.estadoPlateia()); };
 
   const arquibancada = (sala) => ({
-    t: 'plateia', total: sala.plateia.total,
-    gente: [...sala.plateia.pessoas.values()].filter((p) => p.lugar < LUGARES).map((p) => [p.lugar, p.nome, p.vulto, p.roupa]),
-    maos: sala.plateia.maos().slice(0, 50).map((p) => [p.id, p.nome]),
+    t: 'plateia', canal: sala.plateia.canal, nome: sala.live?.nome ?? '', conta: !!sala.live?.conta, enquete: !!sala.enquete, total: sala.plateia.total,
+    gente: [...sala.plateia.sentadas.values()].map((p) => [p.lugar, p.nome, p.vulto, p.roupa]),
+    fila: sala.plateia.fila().slice(0, 50).map((p) => [p.id, p.nome]),
   });
   const urna = (sala) => ({ t: 'urna', votos: sala.plateia.contarUrna(), favoritas: sala.plateia.favoritas.size });
 
-  // Com muita gente entrando, votando e vaiando, a mesa recebe um resumo de cada vez.
+  // Com muita gente chegando, votando e vaiando, a mesa recebe um resumo de cada vez.
   function resumir(sala, oque, espera, fazer) {
     sala.resumos[oque] ??= setTimeout(() => { sala.resumos[oque] = null; if (salas.has(sala.codigo)) fazer(); }, espera).unref();
   }
-  const contarGente = (sala) => resumir(sala, 'gente', 300, () => { paraMesa(sala, arquibancada(sala)); paraPlateia(sala, { t: 'total', total: sala.plateia.total }); });
-  const contarVotos = (sala) => resumir(sala, 'votos', 250, () => { paraMesa(sala, urna(sala)); paraPlateia(sala, urna(sala)); });
+  const contarGente = (sala) => resumir(sala, 'gente', 400, () => paraMesa(sala, arquibancada(sala)));
+  const contarVotos = (sala) => resumir(sala, 'votos', 250, () => paraMesa(sala, urna(sala)));
+  const contarVozes = (sala) => resumir(sala, 'vozes', 60, () => paraMesa(sala, vozes(sala)));
+  const vozes = (sala) => ({ t: 'vozes', abertas: [...sala.vozes].filter(([, v]) => v.aberto).map(([id]) => id) });
 
   // Em quem o tomate e a flor caem: quem venceu, quem julga, ou alguém da mesa.
   function alvo(sala) {
@@ -196,52 +189,152 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     return sala.jogadores[randomInt(sala.jogadores.length)]?.id ?? null;
   }
 
-  function reagir(sala, pessoa, tipo) {
-    if (!sala.plateia.reagir(pessoa.id, tipo)) return;
-    sala.reacoes.push([pessoa.lugar, tipo, alvo(sala)]);
-    resumir(sala, 'reacoes', 200, () => {
-      // A mesa 3D não aguenta 500 tomates: passa uma amostra.
-      const lista = sala.reacoes.splice(0);
-      while (lista.length > 24) lista.splice(randomInt(lista.length), 1);
-      paraMesa(sala, { t: 'reacoes', lista });
+  function lerChat(sala, { id, nome, texto }) {
+    const antes = sala.plateia.pessoas.size;
+    const p = sala.plateia.chegar(id, nome);
+    if (sala.plateia.pessoas.size !== antes) contarGente(sala);
+    const m = entender(texto);
+    if (m?.oque === 'regra' && sala.plateia.votarRegra(id, m.n)) contarVotos(sala);
+    else if (m?.oque === 'favorita' && sala.votarFavorita(id, m.n)) contarVotos(sala);
+    else if (m?.oque === 'reagir' && sala.plateia.reagir(id, m.tipo)) {
+      sala.reacoes.push([p.lugar ?? -1, m.tipo, alvo(sala)]);
+      resumir(sala, 'reacoes', 200, () => {
+        // A mesa 3D não aguenta 500 tomates: passa uma amostra.
+        const lista = sala.reacoes.splice(0);
+        while (lista.length > 24) lista.splice(randomInt(lista.length), 1);
+        paraMesa(sala, { t: 'reacoes', lista });
+      });
+    } else if (m?.oque === 'jogar') {
+      const ws = sala.senhas.get(m.senha);
+      if (!ws) {
+        if (Date.now() - (sala.explicou ?? 0) < 20_000) return;
+        sala.explicou = Date.now();
+        return sala.live.avisar('Para jogar a próxima partida: abre o jogo, aperta "Entrar pela live" e digita aqui o !jogar com o número que aparecer.');
+      }
+      sala.senhas.delete(m.senha);
+      ws.pessoa = p;
+      p.ws = ws;
+      sala.pedirParaJogar(p);
+      contarGente(sala);
+      posicoes(sala);
+    }
+  }
+
+  function posicoes(sala) { sala.plateia.fila().forEach((p, i) => enviar(p.ws, { t: 'fila', canal: sala.live.nome, posicao: i + 1 })); }
+
+  // Uma vez por votação, o chat fica sabendo em que votar. Só com a conta de quem faz a live dá para escrever lá.
+  function avisarLive(sala) {
+    const { live, plateia } = sala;
+    if (!live) return;
+    if (plateia.urna && sala.avisada !== plateia.urna) {
+      sala.avisada = plateia.urna;
+      const nomes = plateia.regrasDaUrna().map((r) => r.nome);
+      live.avisar(`Qual vai ser a próxima regra? ${nomes.map((n, i) => `${'ABC'[i]}) ${n}`).join('  ')}  Digita só a letra.`);
+      if (sala.enquete) live.abrirEnquete('Qual vai ser a próxima regra?', nomes);
+      contarVotos(sala);
+    }
+    if (['julgando', 'votando'].includes(sala.fase) && sala.ordem.length > 1 && sala.pediu !== sala.rodada) {
+      sala.pediu = sala.rodada;
+      live.avisar(`Qual resposta é a melhor? Digita o número, de 1 a ${sala.ordem.length}. A favorita de vocês ganha 1 ponto.`);
+    }
+    if (sala.fase === 'fim') live.fecharEnquete();
+  }
+
+  function ligarLive(sala, live) {
+    desligarLive(sala);
+    sala.live = live;
+    live.on('pronto', () => {
+      sala.plateia.ligar(live.canal);
+      sala.plateia.assistindo = live.assistindo ?? 0;
+      if (sala.emRodada() || sala.fase === 'resultado') sala.plateia.abrirUrna(sala.config.roleta, sala.regra);
+      contarGente(sala);
+      difundir(sala);
+    });
+    live.on('mensagem', (m) => { if (sala.plateia.canal && m.texto) lerChat(sala, m); });
+    live.on('enquete', (votos) => { if (sala.plateia.urna) { sala.plateia.urna.enquete = votos; contarVotos(sala); } });
+    live.on('assistindo', (n) => { live.assistindo = n; if (sala.plateia.canal) { sala.plateia.assistindo = n; contarGente(sala); } });
+    live.on('caiu', (motivo) => {
+      if (sala.live !== live) return;
+      desligarLive(sala);
+      enviar(sala.conexoes.get(sala.dono) ?? {}, { t: 'erro', msg: motivo });
+      difundir(sala);
     });
   }
 
-  function assistir(ws, m) {
-    const sala = salas.get(String(m.codigo ?? '').trim().toUpperCase());
-    if (!sala) return enviar(ws, { t: 'acabou' });
-    const conhecida = [...sala.plateia.pessoas.values()].some((p) => p.token === m.token && m.token);
-    if (!sala.config.plateia) throw new ErroDeJogo('Essa sala está com a plateia fechada.');
-    if (!conhecida && !limpar(m.nome, 16)) return enviar(ws, { t: 'nome' });
-    const p = sala.plateia.entrar(m.nome, m.token);
-    const outra = sala.assistindo.get(p.id);
-    ws.assiste = sala;
-    ws.pessoa = p;
-    sala.assistindo.set(p.id, ws);
-    if (outra && outra !== ws) { outra.assiste = outra.pessoa = null; outra.close(4000, 'aberto em outra aba'); }
-    enviar(ws, { t: 'sentou', codigo: sala.codigo, token: p.token, nome: p.nome, lugar: p.lugar, vulto: p.vulto, roupa: p.roupa });
-    enviar(ws, { ...sala.estadoPlateia(), meuVoto: sala.ordem.indexOf(sala.plateia.favoritas.get(p.id)), minhaRegra: sala.plateia.urna?.votos.get(p.id) ?? null, levantada: !!p.quer });
-    enviar(ws, urna(sala));
+  function desligarLive(sala) {
+    const { live } = sala;
+    sala.live = null;
+    live?.fechar();
+    for (const ws of [...sala.senhas.values(), ...sala.plateia.fila().map((p) => p.ws)]) { sairDaFila(ws); enviar(ws, { t: 'fila', acabou: true }); }
+    sala.plateia.desligar();
     contarGente(sala);
   }
 
-  function levantar(ws, saiu) {
-    const { assiste: sala, pessoa } = ws;
-    if (!sala) return;
-    ws.assiste = ws.pessoa = null;
-    if (sala.assistindo.get(pessoa.id) !== ws) return;
-    sala.assistindo.delete(pessoa.id);
-    pessoa.online = false;
-    if (pessoa.quer) contarGente(sala);
-    const ir = () => { if (!sala.assistindo.has(pessoa.id)) { sala.plateia.sair(pessoa.id); if (salas.has(sala.codigo)) contarGente(sala); } };
-    // A tela do celular apaga toda hora: o lugar fica guardado por um tempo.
-    if (saiu) ir(); else setTimeout(ir, toleranciaPlateia).unref();
+  function mudarLive(ws, sala, m) {
+    if (ws.id !== sala.dono) throw new ErroDeJogo('Só quem criou a sala liga a Twitch.');
+    if (typeof m.enquete === 'boolean') {
+      sala.enquete = m.enquete;
+      if (!m.enquete) sala.live?.fecharEnquete();
+      return contarGente(sala);
+    }
+    if (m.sair) {
+      if (m.chave) twitch.esquecer(m.chave);
+      sala.entrando = null;
+      desligarLive(sala);
+      return difundir(sala);
+    }
+    if (Date.now() - (ws.ligou ?? 0) < 1_500) throw new ErroDeJogo('Calma. Espera um pouco para tentar de novo.');
+    ws.ligou = Date.now();
+    if (m.chave) return ligarLive(sala, twitch.ligarConta(m.chave));
+    if (!m.entrar) return ligarLive(sala, twitch.ligarCanal(m.canal));
+    const vez = sala.entrando = {};
+    const dela = () => sala.entrando === vez && salas.has(sala.codigo);
+    twitch.entrar((c) => enviar(ws, { t: 'twitch', ...c }), () => !dela()).then((login) => {
+      if (!login || !dela()) return;
+      enviar(ws, { t: 'twitch', chave: login.chave });
+      ligarLive(sala, twitch.ligarConta(login.chave));
+    }).catch((e) => {
+      if (!(e instanceof ErroDeJogo)) console.error(e.message);
+      enviar(ws, { t: 'twitch', erro: e instanceof ErroDeJogo ? e.message : 'A Twitch não respondeu. Tenta de novo.' });
+    });
   }
 
-  function fecharPlateia(sala) {
-    for (const ws of sala.assistindo.values()) { ws.assiste = ws.pessoa = null; enviar(ws, { t: 'acabou' }); ws.close(1000); }
-    sala.assistindo.clear();
-    for (const id of [...sala.plateia.pessoas.keys()]) sala.plateia.sair(id);
+  // Quem assiste abre o jogo, diz o canal e recebe uma senha. Ao digitar a senha no chat, prova que é ele.
+  function entrarNaFila(ws, m) {
+    sairDaFila(ws);
+    const canal = limparCanal(m.canal);
+    const sala = [...salas.values()].find((s) => s.plateia.canal && s.plateia.canal === canal);
+    if (!sala) throw new ErroDeJogo('Esse canal não está com um velório aberto agora.');
+    if (sala.senhas.size >= 2_000) throw new ErroDeJogo('Tem gente demais querendo jogar. Tenta daqui a pouco.');
+    let senha;
+    do senha = String(randomInt(1_000, 10_000)); while (sala.senhas.has(senha));
+    sala.senhas.set(senha, ws);
+    Object.assign(ws, { naFila: sala, senha });
+    enviar(ws, { t: 'fila', canal: sala.live.nome, senha });
+  }
+
+  function sairDaFila(ws) {
+    const { naFila: sala, senha, pessoa } = ws;
+    if (!sala) return;
+    Object.assign(ws, { naFila: null, senha: null, pessoa: null });
+    if (sala.senhas.get(senha) === ws) sala.senhas.delete(senha);
+    if (pessoa?.ws !== ws) return;
+    Object.assign(pessoa, { ws: null, quer: 0 });
+    if (salas.has(sala.codigo)) { contarGente(sala); posicoes(sala); }
+  }
+
+  // Quem estava na fila abre a mesa com o lugar já garantido.
+  function subirAoPalco(sala, dono, quem) {
+    const pessoa = sala.plateia.pessoas.get(String(quem));
+    const ws = pessoa?.ws;
+    const j = sala.chamar(dono, pessoa);
+    enviar(ws, { t: 'subiu', codigo: sala.codigo, token: j.token });
+    sairDaFila(ws);
+    setTimeout(() => {
+      if (!j.subindo || !salas.has(sala.codigo) || !sala.achar(j.id)) return;
+      sala.sair(j.id);
+      difundir(sala);
+    }, tempoSubir).unref();
   }
 
   // --- Tela de palco: a mesa 3D para a TV ou para a live. Só olha. ---
@@ -252,41 +345,11 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     if (sala.teloes.size >= MAX_TELOES && !sala.teloes.has(ws)) throw new ErroDeJogo('Essa sala já tem telas de palco demais.');
     ws.telao = sala;
     sala.teloes.add(ws);
-    enviar(ws, { t: 'telao', codigo: sala.codigo, plateia: convite(ws.origem, sala.codigo) });
+    enviar(ws, { t: 'telao', codigo: sala.codigo });
     enviar(ws, arquibancada(sala));
+    enviar(ws, vozes(sala));
     difundir(sala);
     enviar(ws, urna(sala));
-  }
-
-  // A pessoa deixa a arquibancada e abre o jogo com o lugar da mesa já garantido.
-  function subirAoPalco(sala, dono, quem) {
-    const j = sala.chamar(dono, sala.plateia.pessoas.get(quem));
-    const ws = sala.assistindo.get(quem);
-    enviar(ws, { t: 'subiu', codigo: sala.codigo, token: j.token });
-    levantar(ws, true);
-    setTimeout(() => {
-      if (!j.subindo || !salas.has(sala.codigo) || !sala.achar(j.id)) return;
-      sala.sair(j.id);
-      difundir(sala);
-    }, tempoSubir).unref();
-  }
-
-  function tratarPlateia(ws, m) {
-    const { assiste: sala, pessoa } = ws;
-    switch (m.t) {
-      case 'reagir': return reagir(sala, pessoa, m.tipo);
-      case 'favorita': sala.votarFavorita(pessoa.id, m.indice); return contarVotos(sala);
-      case 'regra': {
-        const esperando = sala.plateia.espera() > 0;
-        sala.plateia.votarRegra(pessoa.id, m.id);
-        contarVotos(sala);
-        if (esperando && !sala.plateia.espera()) difundir(sala); // foi o último voto que faltava
-        return;
-      }
-      case 'quero': sala.pedirParaJogar(pessoa, !!m.sim); return contarGente(sala);
-      case 'sair': return levantar(ws, true);
-      default:
-    }
   }
 
   // Um robô age por vez. Quem mexe na sala no meio da espera não faz o robô recomeçar a contar.
@@ -312,7 +375,9 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     do codigo = Array.from({ length: 4 }, () => LETRAS[randomInt(LETRAS.length)]).join(''); while (salas.has(codigo));
     const sala = new Sala(codigo, BARALHOS, fama);
     sala.conexoes = new Map();
-    sala.assistindo = new Map(); // id da pessoa da plateia -> conexão
+    sala.live = null; // a ligação com a Twitch
+    sala.senhas = new Map(); // de quem quer jogar e ainda não escreveu no chat -> conexão
+    sala.vozes = new Map(); // id de quem está na voz -> { ws, aberto }
     sala.teloes = new Set();
     sala.reacoes = [];
     sala.resumos = {};
@@ -329,7 +394,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     ws.sala = null;
     if (sala.conexoes.get(id) !== ws) return; // já reconectou por outra aba
     sala.conexoes.delete(id);
-    if (saiu) sala.sair(id);
+    if (saiu) { sala.sair(id); sala.vozes.get(id)?.ws.close(4001, 'saiu'); }
     else {
       sala.desconectar(id);
       setTimeout(() => { if (salas.has(sala.codigo) && !sala.conexoes.has(id)) { sala.desistirDeEsperar(id); difundir(sala); } }, tolerancia).unref();
@@ -343,8 +408,10 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     ws.id = jogador.id;
     sala.conexoes.set(jogador.id, ws);
     if (antiga && antiga !== ws) { antiga.sala = null; antiga.close(4000, 'aberto em outra aba'); }
-    enviar(ws, { t: 'entrou', codigo: sala.codigo, token: jogador.token, plateia: convite(ws.origem, sala.codigo) });
-    if (sala.plateia.total) enviar(ws, arquibancada(sala));
+    enviar(ws, { t: 'entrou', codigo: sala.codigo, token: jogador.token, conta: !!twitch.id });
+    enviar(ws, arquibancada(sala));
+    enviar(ws, vozes(sala));
+    if (sala.plateia.urna) enviar(ws, urna(sala));
   }
 
   function tratar(ws, m) {
@@ -354,12 +421,12 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
       return enviar(ws, { t: 'guardado', ...guardados.guardar({ perguntas: limparPerguntas(m.perguntas), respostas: limparRespostas(m.respostas) }, String(m.codigo ?? ''), m.chave) });
     }
     if (m.t === 'abrir') return enviar(ws, { t: 'baralho', ...guardados.abrir(String(m.codigo ?? '').toUpperCase().replace(/[^A-Z]/g, '')) });
-    if (m.t === 'assistir' && !ws.sala) return assistir(ws, m);
-    if (ws.assiste) return tratarPlateia(ws, m);
     if (ws.telao) return;
     if (m.t === 'telao' && !ws.sala) return abrirTelao(ws, m);
+    if (m.t === 'fila' && !ws.sala) return m.sair ? sairDaFila(ws) : entrarNaFila(ws, m);
     if (m.t === 'criar' || m.t === 'entrar' || m.t === 'voltar') {
       if (ws.sala) soltar(ws, true);
+      sairDaFila(ws);
       const codigo = String(m.codigo ?? '').trim().toUpperCase();
       let sala, jogador;
       if (m.t === 'criar') {
@@ -387,12 +454,21 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
       }
       case 'config':
         sala.configurar(id, m);
-        if (!sala.config.plateia && sala.plateia.total) { fecharPlateia(sala); contarGente(sala); }
         break;
+      case 'oficina': {
+        sala.porOficina(id, m);
+        const ids = sala.imagensQueFaltam(sala.achar(id));
+        if (ids.length) enviar(ws, { t: 'faltam', ids });
+        break;
+      }
+      case 'twitch': return mudarLive(ws, sala, m);
+      case 'gesto':
+        if (sala.fazerGesto(id, m.n)) paraMesa(sala, { t: 'gesto', de: id, n: m.n });
+        return;
       case 'figura': sala.trocarFigura(id); break;
       case 'robo': if (m.tirar) sala.tirarRobo(id); else sala.porRobo(id); break;
       case 'chamar': subirAoPalco(sala, id, m.id); break;
-      case 'iniciar': sala.iniciar(id); contarGente(sala); break;
+      case 'iniciar': sala.iniciar(id); break;
       case 'jogar': sala.jogar(id, m.ids); break;
       case 'trocar': sala.trocarMao(id, m.ids); break;
       case 'passar': sala.passar(id, m.id); break;
@@ -413,15 +489,12 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     difundir(sala);
   }
 
-  wss.on('connection', (ws, req) => {
-    // O navegador diz de que site a página veio: é o endereço que vai no QR code.
-    const { origin, host } = req.headers;
-    ws.origem = /^https?:\/\/[\w.\-[\]:]{1,120}$/.test(origin ?? '') ? origin : `http://${host}`;
+  wss.on('connection', (ws) => {
     ws.vivo = true;
     ws.fichas = 30;
     ws.on('pong', () => { ws.vivo = true; });
     ws.on('error', () => {});
-    ws.on('close', () => { soltar(ws, false); levantar(ws, false);
+    ws.on('close', () => { soltar(ws, false); sairDaFila(ws);
       if (ws.telao?.teloes.delete(ws) && salas.has(ws.telao.codigo)) difundir(ws.telao);
     });
     ws.on('message', (dados) => {
@@ -447,16 +520,16 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
   servidor.on('close', () => {
     clearInterval(fichas); clearInterval(batida);
     fama.gravar();
-    for (const s of salas.values()) { clearTimeout(s.relogio); clearTimeout(s.robo); clearTimeout(s.faxina); clearTimeout(s.contagem); }
+    for (const s of salas.values()) { clearTimeout(s.relogio); clearTimeout(s.robo); clearTimeout(s.faxina); s.live?.fechar(); }
   });
-  servidor.encerrar = () => { for (const ws of wss.clients) ws.terminate(); wss.close(); servidor.close(); fama.gravar(); };
+  servidor.encerrar = () => { for (const w of [wss, voz]) { for (const ws of w.clients) ws.terminate(); w.close(); } for (const sala of salas.values()) sala.live?.fechar(); servidor.close(); fama.gravar(); };
   return servidor;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const porta = Number(process.env.PORT) || 3000;
   const dados = process.env.DADOS || path.join(AQUI, 'dados');
-  const s = criarServidor({ arquivoFama: path.join(dados, 'fama.json'), pastaGuardados: path.join(dados, 'baralhos') });
+  const s = criarServidor({ arquivoFama: path.join(dados, 'fama.json'), pastaGuardados: path.join(dados, 'baralhos'), twitch: new Twitch({ id: process.env.TWITCH_CLIENT_ID, pasta: path.join(dados, 'twitch') }) });
   s.listen(porta, () => console.log(`Velório de Domingo na porta ${porta}`));
   for (const sinal of ['SIGTERM', 'SIGINT']) process.on(sinal, () => { s.encerrar(); setTimeout(() => process.exit(0), 500).unref(); });
 }

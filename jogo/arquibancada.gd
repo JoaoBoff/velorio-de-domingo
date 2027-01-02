@@ -1,12 +1,11 @@
 class_name Arquibancada
 extends Node3D
-## A plateia de verdade: cada pessoa que assiste pelo celular vira um vulto com nome, que levanta, ri, vaia
-## e joga tomate ou flor. Ocupa os lugares dos vultos de enfeite, começando pelos que aparecem melhor.
+## A plateia de verdade: cada pessoa que escreve no chat da live vira alguém com nome, que levanta os braços, ri,
+## vaia e joga tomate ou flor. Ocupa os lugares de quem está de enfeite, começando pelos que aparecem melhor.
 
 const TOMATE := preload("res://bonecos/tomate.glb")
 const ROSA := preload("res://bonecos/rosa.glb")
 const RESPINGO := preload("res://bonecos/respingo.glb")
-const PLATEIA := preload("res://sombreadores/plateia.gdshader")
 const FALAS := {"vaia": ["Buuu!", Color("ff8a70")], "aplauso": ["Bravo!", Color("efb62c")], "riso": ["Kkkkk!", Color("f3ead6")]}
 const MAX_OBJETOS := 26
 const PULO := 1.3
@@ -18,7 +17,6 @@ var fonte: Font
 var gritos: Control
 ## Cada lugar: {t: Transform3D, malha: MultiMesh do enfeite, i: índice nele}.
 var lugares := []
-var _material: ShaderMaterial
 var _malhas: Array[MultiMesh] = []
 ## lugar -> {nome, vulto, i, letreiro, pulo}
 var _gente := {}
@@ -26,19 +24,17 @@ var _pulando := {}
 var _objetos: Array[Node3D] = []
 
 
-func montar(vultos: Array, candidatos: Array) -> void:
-	_material = ShaderMaterial.new()
-	_material.shader = PLATEIA
-	_material.set_shader_parameter("gente", 1.0)
-	for v in vultos:
+func montar(moldes: Array[Mesh], tintas: Array[ShaderMaterial], candidatos: Array) -> void:
+	for v in moldes.size():
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
 		mm.use_custom_data = true
-		mm.mesh = v
+		mm.mesh = moldes[v]
 		_malhas.append(mm)
 		var m := MultiMeshInstance3D.new()
 		m.multimesh = mm
-		m.material_override = _material
+		m.material_override = tintas[v]
 		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(m)
 	# Primeiro os melhores lugares, longe uns dos outros, para os nomes não se atropelarem.
@@ -56,12 +52,13 @@ func montar(vultos: Array, candidatos: Array) -> void:
 func sentar(lista: Array) -> void:
 	var antes := _gente
 	_gente = {}
-	var por_vulto := [[], [], [], []]
+	var por_vulto := _malhas.map(func(_m: MultiMesh) -> Array: return [])
 	for p in lista:
 		var l := int(p[0])
 		if l < lugares.size():
-			por_vulto[int(p[2]) % 4].append(p)
-			_gente[l] = {"nome": str(p[1]), "vulto": int(p[2]) % 4, "roupa": int(p[3]), "i": por_vulto[int(p[2]) % 4].size() - 1}
+			var v := int(p[2]) % _malhas.size()
+			por_vulto[v].append(p)
+			_gente[l] = {"nome": str(p[1]), "vulto": v, "roupa": int(p[3]), "i": por_vulto[v].size() - 1}
 	for l in antes:
 		if not _gente.has(l):
 			_enfeite(l, true)
@@ -74,27 +71,32 @@ func sentar(lista: Array) -> void:
 		else:
 			_enfeite(l, false)
 			g.letreiro = _escrever(Color("f1dfb4"), 33)
-			g.letreiro.position = lugares[l].t.origin + Vector3(0, 1.17, 0)
+			g.letreiro.position = lugares[l].t.origin + Vector3(0, 1.14, 0)
 			if not antes.is_empty() or lista.size() < 4:
 				_pulando[l] = PULO
 		g.letreiro.text = g.nome
 		g.letreiro.visible = l < com_nome or _pulando.has(l)
-	for v in 4:
+	for v in _malhas.size():
 		_malhas[v].instance_count = por_vulto[v].size()
 		for i in por_vulto[v].size():
 			var p: Array = por_vulto[v][i]
 			var l := int(p[0])
 			_malhas[v].set_instance_transform(i, _pose(l))
-			_malhas[v].set_instance_custom_data(i, Color(fposmod(l * 0.618, 1.0), 0.7, (int(p[3]) + 0.5) / 6.0, 1.0))
+			_malhas[v].set_instance_color(i, Color.WHITE)
+			_malhas[v].set_instance_custom_data(i, _jeito(l))
+
+
+## O que o sombreador precisa saber da pessoa: o ritmo, a cor da roupa e quanto os braços estão erguidos.
+func _jeito(l: int) -> Color:
+	var ergue := sin(clampf(1.0 - _pulando[l] / PULO, 0.0, 1.0) * PI) if _pulando.has(l) else 0.0
+	return Color(fposmod(l * 0.618, 1.0), 0.7, (_gente[l].roupa + 0.5) / 6.0, 1.0 + minf(0.99, ergue * 1.3))
 
 
 func _pose(l: int) -> Transform3D:
 	var t: Transform3D = lugares[l].t
-	# Um pouco à frente da fila, para não sumir atrás dos vultos do lado.
-	t.origin += t.basis.z * -0.10 + Vector3(0, 0.05, 0)
 	if _pulando.has(l):
 		var x: float = 1.0 - _pulando[l] / PULO
-		t.origin.y += 0.30 * sin(minf(1.0, x * 1.15) * PI) + 0.05 * absf(sin(x * PI * 4.0))
+		t.origin.y += 0.16 * sin(minf(1.0, x * 1.15) * PI) + 0.05 * absf(sin(x * PI * 4.0))
 	return t
 
 
@@ -126,6 +128,7 @@ func _process(delta: float) -> void:
 			if l >= com_nome:
 				_gente[l].letreiro.visible = false
 		_malhas[_gente[l].vulto].set_instance_transform(_gente[l].i, _pose(l))
+		_malhas[_gente[l].vulto].set_instance_custom_data(_gente[l].i, _jeito(l))
 
 
 ## Devolve de onde sai a reação. Quem não tem lugar na arquibancada reage de um canto qualquer.

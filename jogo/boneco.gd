@@ -25,6 +25,7 @@ var _folga := Vector3.ZERO
 var _pedida := "parado"
 var _giro: OlharDoBoneco
 var _apagado := false
+var _gesto: Tween
 
 
 func _init(qual := 0) -> void:
@@ -95,6 +96,27 @@ func bater(ao_bater := Callable()) -> void:
 		t.tween_interval(0.07)
 	t.tween_property(_giro, "braco", 0.0, 0.2)
 	t.parallel().tween_property(_giro, "embalo", 0.0, 0.25)
+
+
+## Um dos gestos de gestos.gd. `ao_bater` é chamado a cada pancada na mesa.
+func gesticular(qual: int, ao_bater := Callable()) -> void:
+	var g: Dictionary = Gestos.TODOS[qual]
+	if not _giro:
+		return
+	if g.id == "bater":
+		return bater(ao_bater)
+	if g.id == "rir":
+		return tocar("rindo")
+	if _gesto:
+		_gesto.kill()
+	_gesto = create_tween()
+	_gesto.tween_method(func(t: float) -> void:
+		var forca := smoothstep(0.0, 0.16, t) * (1.0 - smoothstep(0.84, 1.0, t))
+		var pose := Gestos.pose(g.id, t * g.tempo)
+		for osso: String in pose:
+			pose[osso] *= forca
+		_giro.gesto = pose, 0.0, 1.0, g.tempo)
+	_gesto.tween_callback(func() -> void: _giro.gesto = {})
 
 
 func segurar(quantas: int) -> void:

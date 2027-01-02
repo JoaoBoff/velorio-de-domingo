@@ -70,6 +70,7 @@ window.velorio = {
     s.width = w * e + 'px'; s.height = h * e + 'px';
     s.fontSize = Math.max(16, fonte * e) + 'px'; s.padding = '0 ' + 0.75 * fonte * e + 'px'; s.borderRadius = 12 * e + 'px';
   },
+  esconder(id, sim) { this.campos[id].style.display = sim ? 'none' : ''; },
   tirar(id) { this.campos[id]?.remove(); delete this.campos[id]; },
   digitando() { return document.activeElement?.type === 'text'; }
 };
@@ -84,6 +85,7 @@ var json := false
 var foco := false
 var _id := ""
 var _ultimo := Rect2()
+var _escondido := false
 var _ao_mudar: JavaScriptObject
 var _ao_enviar: JavaScriptObject
 
@@ -126,7 +128,23 @@ func inserir(texto: String) -> bool:
 	return ponte().inserir(_id, texto)
 
 
+## O <input> fica por cima de tudo no navegador: some quando há um painel na frente ou quando a rolagem o esconde.
+func _coberto() -> bool:
+	if is_instance_valid(Janela.aberta) and not Janela.aberta.is_queued_for_deletion() and not Janela.aberta.is_ancestor_of(campo):
+		return true
+	var pai := campo.get_parent()
+	while pai is Control:
+		if pai is ScrollContainer and not pai.get_global_rect().grow(4).encloses(campo.get_global_rect()):
+			return true
+		pai = pai.get_parent()
+	return not campo.is_visible_in_tree()
+
+
 func _process(_d: float) -> void:
+	var some := _coberto()
+	if some != _escondido:
+		_escondido = some
+		ponte().esconder(_id, some)
 	# Coordenadas lógicas do Godot -> pixels do canvas.
 	var escala := Vector2(get_window().size) / get_viewport().get_visible_rect().size
 	var g := campo.get_global_rect()

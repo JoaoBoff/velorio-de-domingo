@@ -625,7 +625,7 @@ test('cada boneco tem o seu arquivo para o navegador baixar', async () => {
   const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'bonecos-'));
   fs.cpSync(new URL('../public/bonecos', import.meta.url), path.join(pasta, 'bonecos'), { recursive: true });
   const nomes = fs.readdirSync(path.join(pasta, 'bonecos'));
-  assert.equal(nomes.length, FIGURAS + 11, 'os bonecos, mais a roleta, a roda, o pódio e as peças dos cenários');
+  assert.equal(nomes.length, FIGURAS + 20, 'os bonecos, mais a roleta, a roda, o pódio e as peças dos cenários');
   const srv = criarServidor({ tempoRevelar: 5, pasta });
   await new Promise((ok) => srv.listen(0, ok));
   try {
@@ -751,7 +751,7 @@ test('partida rápida: acaba no número de rodadas, e vence quem tem mais pontos
     if (i < 5) s.proxima();
   }
   assert.deepEqual(s.estadoPara(2).campeoes, [...s.ordem].sort());
-  assert.equal(s.estadoPlateia().campeoes.length, 2);
+  assert.equal(s.estadoPara().campeoes.length, 2);
   s.denovo(1);
   assert.equal(s.feitas, 0);
   assert.equal(s.config.rodadas, 5);
