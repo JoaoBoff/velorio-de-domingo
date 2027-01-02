@@ -8,7 +8,7 @@ Jogo de cartas de humor pesado para 3 a 10 pessoas, no navegador (PC e celular).
 - `arte/mamulengo/`: o pacote dos bonecos, com o guia de estilo (`ESTILO.md`), o guia das cartas, as referências e o código que faz os modelos e as cartas
 - `arte/gerar.py`: esculpe a plateia e as flores das coroas
 
-No cliente, `mesa.gd` é a cena 3D (circo, plateia, bonecos, cartas na mesa), `main.gd` são as telas por cima dela e `recorte.gd` é o papel recortado dos botões e painéis.
+No cliente, `mesa.gd` é a cena 3D (circo, boteco ou capela, plateia, bonecos, cartas na mesa), `main.gd` são as telas por cima dela e `recorte.gd` é o papel recortado dos botões e painéis.
 
 ## Bonecos
 
@@ -70,11 +70,15 @@ No fim da partida a mesa dá lugar ao pódio, com os três primeiros, e às melh
 
 Quem já jogou encara quem está demorando depois de 40% do tempo e começa a bater na mesa depois de 62% (`_apressar`, em `jogo/mesa.gd`). Quando as respostas viram, alguns riem.
 
+## Cenários
+
+Quem cria a sala escolhe em **Ajustes** onde é o velório: no circo, no boteco ou na capela. Muda só o visual, e a arquibancada é a mesma nos três. A lista é `CENARIOS`, em `servidor/jogo.js` e em `jogo/mesa.gd`, na mesma ordem. Parede e teto estão em `parede.gdshader`, o piso em `palco.gdshader`, e o bar e o altar só são baixados quando o cenário é escolhido.
+
 ## Peças de cenário
 
-A roleta e o pódio saem de `arte/mamulengo/modelos/jogo/cenario.py`, com o mesmo kit dos bonecos. Para refazer, com o Blender 5.3 ou `pip install bpy==5.3.1`:
+A roleta, o pódio, o bar e o altar saem de `arte/mamulengo/modelos/jogo/cenario.py`, com o mesmo kit dos bonecos. Para refazer, com o Blender 5.3 ou `pip install bpy==5.3.1`:
 
-    python cenario.py -- roleta roda podio tintas
+    python cenario.py -- roleta roda podio bar altar tintas
 
 ## Cartas raras, únicas e lendárias
 

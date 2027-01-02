@@ -5,6 +5,7 @@ import { Fama } from './fama.js';
 export const MAO = 7;
 export const MIN_JOGADORES = 3;
 export const MAX_JOGADORES = 10;
+export const CENARIOS = ['circo', 'boteco', 'capela']; // só muda o visual, na ordem de jogo/mesa.gd
 export const FIGURAS = 13; // bonecos, na ordem de jogo/figuras.gd
 export const MAX_CARTAS = 200;
 export const MAX_TEXTO = 140;
@@ -81,7 +82,7 @@ export class Sala {
     this.fama = fama;
     this.jogadores = [];
     this.dono = null;
-    this.config = { meta: 5, baralho: this.opcoes[0].id, tempo: 20, roleta: REGRAS.map((r) => r.id) };
+    this.config = { cenario: CENARIOS[0], meta: 5, baralho: this.opcoes[0].id, tempo: 20, roleta: REGRAS.map((r) => r.id) };
     this.proximoId = 1;
     this.imagens = new Map(); // hash -> bytes do JPEG
     this.prazoImagens = 0;
@@ -246,9 +247,10 @@ export class Sala {
     for (const hash of this.imagens.keys()) if (!usadas.has(hash)) this.imagens.delete(hash);
   }
 
-  configurar(id, { meta, baralho, tempo, roleta }) {
+  configurar(id, { cenario, meta, baralho, tempo, roleta }) {
     if (id !== this.dono) falha('Só quem criou a sala muda isso.');
     if (this.fase !== 'lobby') falha('Dá pra mudar só antes de começar.');
+    if (CENARIOS.includes(cenario)) this.config.cenario = cenario;
     if ([3, 5, 7, 10].includes(meta)) this.config.meta = meta;
     if (this.opcoes.some((b) => b.id === baralho)) this.config.baralho = baralho;
     if (TEMPOS.includes(tempo)) this.config.tempo = tempo;

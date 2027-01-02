@@ -1,6 +1,6 @@
-"""Peças de cenário do jogo, feitas com o mesmo kit dos bonecos: a roleta e o pódio.
+"""Peças de cenário do jogo, feitas com o mesmo kit dos bonecos: a roleta, o pódio, o bar e o altar.
 
-    python cenario.py -- roleta roda podio tintas
+    python cenario.py -- roleta roda podio bar altar tintas
 
 Roda no Blender 5.3 ou com o pacote `bpy` do pip. Os GLB saem em glb/ e vão para jogo/bonecos;
 `tintas` gera as texturas das fatias da roleta (tintas_cor.png e tintas_normal.png).
@@ -175,6 +175,196 @@ def podio():
     return None
 
 
+def garrafa(x, y, z, alt, corpo, rotulo, semente):
+    """Garrafa torneada em madeira, com rótulo pintado. Cada uma sai um pouco torta."""
+    rnd = random.Random(semente)
+    r = alt * rnd.uniform(.15, .19)
+    M = Matrix.Translation((x, y, z)) @ Euler((rnd.uniform(-.03, .03), rnd.uniform(-.05, .05), rnd.uniform(-.5, .5))).to_matrix().to_4x4()
+    g = torno('garrafa', [(r * .9, 0), (r, .03), (r, alt * .55), (r * .85, alt * .64), (r * .36, alt * .76), (r * .32, alt * .93), (r * .42, alt * .94), (r * .42, alt)], corpo, seg=14)
+    f = torno('rotulo', [(r * 1.03, alt * .16), (r * 1.05, alt * .18), (r * 1.05, alt * .44), (r * 1.03, alt * .46)], rotulo, seg=14)
+    for o in (g, f):
+        o.data.transform(M)
+
+
+def bar():
+    """A prateleira do boteco, que fica atrás do caixão, com um barril e uma pilha de engradados. Chão em z = 0."""
+    verde, ambar = tinta('verde', '#1e6b45', .7), tinta('ambar', '#8a4a1a', .5)
+    vidros = [verde, ambar, MAT['azul'], MAT['vermelho'], MAT['branco'], MAT['preto']]
+    rotulos = [MAT['creme'], MAT['amarelo'], MAT['vermelho'], MAT['creme']]
+    rnd = random.Random(51)
+    L, H = 5.5, 3.5
+    with parte('raiz', 700):
+        for k in range(11):
+            t = box('fundo', (-L / 2 + L * (k + .5) / 11, .22, H / 2), (L / 11 - .015, .08, H), verde, bevel=.015)
+            remesh(t, .035, 0)
+            carve(t, 8, .018, seed=300 + k)
+    with parte('raiz', 900):
+        for z in (.12, 1.15, 2.05, 2.90):
+            p = box('tabua', (0, -.06, z), (L, .56, .09), MAT['cru'], bevel=.02)
+            remesh(p, .035, 0)
+            carve(p, 16, .02, seed=int(z * 100))
+    for z in (1.15, 2.05, 2.90):
+        with parte('raiz', 300, dens=1.3):
+            box('friso', (0, -.35, z), (L, .04, .10), MAT['amarelo'], bevel=.015)
+    n = 0
+    for z, maior, passo in ((1.20, .78, .37), (2.10, .74, .36)):
+        x = -L / 2 + .32
+        while x < L / 2 - .25:
+            if rnd.random() > .08:
+                with parte('raiz', 230):
+                    garrafa(x, -.08 + rnd.uniform(-.06, .06), z, maior * rnd.uniform(.72, 1.0), rnd.choice(vidros), rnd.choice(rotulos), n)
+            n += 1
+            x += passo * rnd.uniform(.85, 1.15)
+    placa('raiz', (0, -.42, 3.10), 2.15, .72, [('FIADO', .27, .13, MAT['letra']), ('SÓ AMANHÃ', .19, -.17, MAT['tinta'])], giro=(0, -.04, 0))
+    trave(L + .5, H + .05, .34, .34, y=-.05)
+    bandeirolas(L, H - .12, -.26, 14)
+    with parte('raiz', 900):
+        for s in (-1, 1):
+            p = cyl('poste', (s * (L / 2 + .08), -.1, 0), (s * (L / 2 + .08), -.1, H + .25), .13, .11, MAT['vermelho'], seg=18)
+            ellipsoid('bola', (s * (L / 2 + .08), -.1, H + .40), (.20, .20, .20), MAT['amarelo'])
+    # Barril, com a torneira virada para a mesa.
+    bx = -3.72
+    with parte('raiz', 900, dens=1.2):
+        b = torno('barril', [(.46, 0), (.50, .04), (.60, .42), (.63, .70), (.60, .98), (.50, 1.36), (.46, 1.40)], MAT['cru'], seg=18)
+        b.data.transform(Matrix.Translation((bx, -.3, 0)))
+    with parte('raiz', 700):
+        for z, r in ((.20, .565), (.50, .625), (.90, .625), (1.20, .565)):
+            torus('arco', (bx, -.3, z), r, .03, MAT['ferro'], seg=32, rseg=6)
+        cyl('torneira', (bx + .1, -.9, .32), (bx + .1, -1.1, .32), .05, mat=MAT['latao'], seg=12)
+    placa('raiz', (bx, -.97, .72), .80, .40, [('CACHAÇA', .125, .05, MAT['letra']), ('DO FINADO', .085, -.10, MAT['tinta'])], giro=(0, .06, 0), pregos=False)
+    for k in range(3):
+        with parte('raiz', 230):
+            garrafa(bx - .25 + k * .25, -.3 + .12 * (k % 2), 1.40, .62, vidros[k % 2], rotulos[k], 90 + k)
+    # Engradados empilhados, cada um mais torto que o outro.
+    for k, (ang, tom) in enumerate(((.05, 'vermelho'), (-.14, 'amarelo'), (.10, 'vermelho'))):
+        M = Matrix.Translation((3.75 + .04 * k, -.35, .04 + k * .56)) @ Matrix.Rotation(ang, 4, 'Z')
+        antes = snapshot()
+        with parte('raiz', 800):
+            for sy in (-1, 1):
+                for z in (.10, .27, .44):
+                    box('ripa', (0, sy * .42, z), (1.05, .05, .13), MAT[tom], bevel=.014)
+            for sx in (-1, 1):
+                for z in (.10, .27, .44):
+                    box('ripa', (sx * .50, 0, z), (.05, .80, .13), MAT[tom], bevel=.014)
+                for sy in (-1, 1):
+                    box('canto', (sx * .47, sy * .39, .27), (.08, .08, .52), MAT['cru'], bevel=.012)
+            box('chao', (0, 0, .03), (1.0, .8, .05), MAT['cru'], bevel=.01)
+        if k == 2:
+            with parte('raiz', 1100):
+                for i in range(4):
+                    for j in range(2):
+                        garrafa(-.33 + i * .22, -.17 + j * .34, .06, .62, verde if (i + j) % 3 else ambar, rotulos[(i + j) % 4], 200 + i * 2 + j)
+        for o in added_since(antes):
+            o.data.transform(M)
+    # O caixão serve de balcão: o que está em cima dele fica à frente e na altura da tampa.
+    for x, alt, v in ((-1.30, .62, ambar), (-1.02, .55, verde), (.95, .60, verde), (1.28, .46, MAT['azul'])):
+        with parte('raiz', 230):
+            garrafa(x, -.82, 2.09, alt, v, rotulos[int(alt * 100) % 4], int(x * 100) + 500)
+    with parte('raiz', 600):
+        for x in (-.62, .58, .78):
+            torno('copo', [(.055, 2.09), (.075, 2.25), (.065, 2.25), (.05, 2.11)], MAT['branco'], seg=12).data.transform(Matrix.Translation((x, -.88, 0)))
+    return None
+
+
+def altar():
+    """O retábulo da capela: talha dourada, colunas torcidas e o nicho vazio. Chão em z = 0."""
+    ceu = tinta('ceu', '#14487a', .5)
+    L = 2.55
+    toalha = estampa('chita_altar', '#9e1f1a', ['#f3c13a', '#f4eee0', '#e9698f', '#2d74b8'], 77, .55)
+    with parte('raiz', 900):
+        b = box('degrau', (0, -.15, .14), (L * 2 + .5, 1.2, .28), MAT['cru'], bevel=.04)
+        remesh(b, .04, 0)
+        carve(b, 24, .03, seed=5)
+    with parte('raiz', 900, dens=1.2):
+        box('mesa', (0, -.20, .72), (L * 2 + .1, .80, .90), toalha, bevel=.03)
+    with parte('raiz', 500, dens=1.4):
+        t = box('tampo', (0, -.20, 1.20), (L * 2 + .3, .95, .12), MAT['creme'], bevel=.03)
+        remesh(t, .035, 0)
+        carve(t, 14, .02, seed=8)
+        box('friso', (0, -.69, 1.20), (L * 2 + .2, .03, .05), MAT['ouro'], bevel=.01)
+    # Fundo com o topo em arco, no contorno de igrejinha do interior.
+    arco = [(-L, 1.2), (L, 1.2), (L, 2.85)]
+    for k in range(25):
+        a = PI * k / 24
+        arco.append((math.cos(a) * 1.55, 2.95 + math.sin(a) * 1.10))
+    arco.append((-L, 2.85))
+    with parte('raiz', 1100):
+        f = slab('fundo', arco, .18, .16, MAT['vermelho'], bevel=.03)
+        remesh(f, .035, 0)
+        carve(f, 30, .03, seed=12)
+    with parte('raiz', 900, dens=1.2):
+        curva = [V((math.cos(PI * k / 30) * 1.55, .06, 2.95 + math.sin(PI * k / 30) * 1.10)) for k in range(31)]
+        strands('moldura', [curva], .085, MAT['ouro'], res=3)
+        for s in (-1, 1):
+            strands('voluta', [[V((s * (1.62 + math.cos(k * .42) * (.46 - k * .028)), .04, 3.02 + math.sin(k * .42) * (.40 - k * .024))) for k in range(16)]], .055, MAT['ouro'], res=3)
+        box('cornija', (0, 0, 2.86), (L * 2 + .25, .42, .15), MAT['ouro'], bevel=.04)
+        box('cornija2', (0, -.02, 2.74), (L * 2 + .05, .34, .08), MAT['azul'], bevel=.02)
+    # Nicho azul estrelado, sem santo nenhum.
+    nicho = [(-.78, 1.28), (.78, 1.28)] + [(math.cos(PI * k / 16) * .78, 2.05 + math.sin(PI * k / 16) * .58) for k in range(17)]
+    with parte('raiz', 400, dens=1.8) as p:
+        slab('nicho', nicho, .06, .08, ceu, bevel=.01)
+    with pintura(p):
+        rnd = random.Random(7)
+        for k in range(16):
+            a, r = rnd.uniform(0, PI), rnd.uniform(.25, .68)
+            estrela('estrela', math.cos(a) * r, .012, 2.0 + math.sin(a) * r * .8, rnd.uniform(.035, .065), MAT['amarelo'], a)
+    with parte('raiz', 700, dens=1.2):
+        borda = [V((.80, .0, 1.30)), V((.80, .0, 1.7))] + [V((math.cos(PI * k / 16) * .80, .0, 2.05 + math.sin(PI * k / 16) * .60)) for k in range(17)] + [V((-.80, .0, 1.7)), V((-.80, .0, 1.30))]
+        strands('borda', [borda], .055, MAT['ouro'], res=3)
+    with parte('raiz', 400):
+        cyl('pedestal', (0, -.10, 1.26), (0, -.10, 1.44), .30, .24, MAT['ouro'], seg=12)
+        cyl('prego', (0, -.02, 2.34), (0, -.12, 2.34), .025, mat=MAT['latao'], seg=8)
+        strands('barbante', [[V((-.30, -.09, 2.05)), V((0, -.11, 2.34)), V((.32, -.09, 2.07))]], .012, MAT['cru'], res=1)
+    placa('raiz', (.01, -.10, 1.87), .92, .42, [('VOLTO JÁ', .19, 0, MAT['letra'])], giro=(0, .07, 0), pregos=False)
+    # Colunas torcidas, com um fio de ouro na volta.
+    for s in (-1, 1):
+        for x in (1.06, 2.30):
+            with parte('raiz', 1000):
+                def torce(v, x=x):
+                    a = math.atan2(v.y, v.x)
+                    f = 1 + .20 * math.sin(2 * a + (v.z - 1.3) * 11)
+                    return V((v.x * f, v.y * f, v.z))
+                c = torno('coluna', [(.13, 1.28 + k * .0365) for k in range(39)], MAT['azul' if x > 2 else 'branco'], seg=20, deforma=torce)
+                c.data.transform(Matrix.Translation((s * x, -.13, 0)))
+                for z in (1.30, 2.68):
+                    cyl('base', (s * x, -.13, z - .05), (s * x, -.13, z + .05), .20, mat=MAT['ouro'], seg=14, bevel=.02)
+    # Um sol no alto, como o das cartas de pergunta.
+    with parte('raiz', 1200, dens=1.5) as p:
+        pts = []
+        for k in range(32):
+            r = .46 if k % 2 == 0 else .27
+            r = .38 if k % 4 == 2 else r
+            pts.append((math.sin(PI * k / 16) * r, 3.48 + math.cos(PI * k / 16) * r))
+        slab('raios', pts, -.02, .07, MAT['ouro'], bevel=.012)
+        ellipsoid('cara', (0, -.05, 3.48), (.24, .11, .24), MAT['amarelo'])
+    with pintura(p):
+        for s in (-1, 1):
+            torus('olho', (s * .085, -.145, 3.53), .030, .010, MAT['tinta'], rot=(PI / 2, 0, 0), seg=16, rseg=6)
+            ellipsoid('bochecha', (s * .13, -.135, 3.43), (.035, .012, .035), MAT['vermelho'], seg=12, rings=8)
+        strands('boca', [[V((-.08, -.145, 3.41)), V((0, -.165, 3.375)), V((.08, -.145, 3.41))]], .012, MAT['letra'], res=2)
+    # Velas.
+    with parte('raiz', 1400):
+        for x, h in ((-1.98, .42), (-1.68, .60), (-1.38, .36), (1.38, .50), (1.68, .36), (1.98, .55)):
+            cyl('castical', (x, -.42, 1.26), (x, -.42, 1.34), .10, .06, MAT['latao'], seg=12)
+            cyl('vela', (x, -.42, 1.34), (x, -.42, 1.34 + h), .05, .045, MAT['branco'], seg=10)
+    # O retábulo sobe num pedestal, para o nicho aparecer por cima do caixão.
+    for p in PECAS:
+        for o in (*p['base'], *p['extra']):
+            o.data.transform(Matrix.Translation((0, 0, .85)))
+    with parte('raiz', 500):
+        for k in range(3):
+            e = box('escada', (0, -.15, .14 + k * .285), (L * 2 + 1.1 - k * .25, 1.5 - k * .12, .28), MAT['cru'], bevel=.03)
+            remesh(e, .045, 0)
+            carve(e, 14, .025, seed=60 + k)
+    with parte('raiz', 300):
+        box('cofre', (3.35, -.45, .55), (.72, .50, 1.1), MAT['azul'], bevel=.04)
+        box('fenda', (3.35, -.45, 1.10), (.30, .07, .03), MAT['preto'], bevel=.005)
+        cyl('pia', (-3.35, -.45, 0), (-3.35, -.45, .95), .20, .15, MAT['creme'], seg=12)
+        torno('bacia', [(.16, .92), (.42, 1.05), (.46, 1.20), (.38, 1.20), (.30, 1.10)], MAT['creme'], seg=16).data.transform(Matrix.Translation((-3.35, -.45, 0)))
+    placa('raiz', (3.35, -.74, .62), .62, .50, [('ESMOLA', .115, .09, MAT['letra']), ('SÓ NO PIX', .09, -.09, MAT['tinta'])], giro=(0, -.05, 0), pregos=False)
+    return None
+
+
 def tintas(res=2048):
     """Quatro tampos de tábua, um de cada tinta, assados num quadrado só: vermelho, creme, azul e amarelo."""
     PECAS.clear()
@@ -210,7 +400,7 @@ def tintas(res=2048):
         img.save()
 
 
-CENARIO = {'roleta': (roleta, 2048), 'roda': (roda, 1024), 'podio': (podio, 2048)}
+CENARIO = {'roleta': (roleta, 2048), 'roda': (roda, 1024), 'podio': (podio, 2048), 'bar': (bar, 2048), 'altar': (altar, 2048)}
 
 if __name__ == '__main__':
     os.makedirs(os.path.join(AQUI, 'glb'), exist_ok=True)

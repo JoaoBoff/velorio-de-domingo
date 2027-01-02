@@ -2,7 +2,42 @@ shader_type spatial;
 // Tablado redondo de tábuas, com raios pintados que os sapatos já gastaram.
 #include "res://sombreadores/luz.gdshaderinc"
 uniform vec2 mesa = vec2(1.35, 0.92);
+// 0: tábuas do circo. 1: ladrilho hidráulico do boteco. 2: lajota da capela, com a passadeira.
+uniform int piso = 0;
 varying vec3 mundo;
+
+const vec3 OSSO = vec3(0.80, 0.70, 0.50);
+
+vec3 ladrilho(vec2 p) {
+	vec2 g = p / 0.42;
+	vec2 id = floor(g), q = abs(fract(g) - 0.5);
+	float aa = fwidth(g.x) + fwidth(g.y) + 0.004;
+	float impar = mod(id.x + id.y, 2.0);
+	vec3 fundo = mix(vec3(0.46, 0.055, 0.035), vec3(0.02, 0.13, 0.18), impar);
+	// Losango no meio, pétala nas pontas: cada par de ladrilhos fecha o desenho.
+	float losango = q.x + q.y;
+	float petala = length(q - 0.5);
+	vec3 c = mix(OSSO, fundo, smoothstep(0.34 - aa, 0.34 + aa, petala));
+	c = mix(vec3(0.62, 0.34, 0.035), c, smoothstep(0.17 - aa, 0.17 + aa, petala));
+	c = mix(OSSO, c, smoothstep(0.24 - aa, 0.24 + aa, losango));
+	c = mix(fundo * 0.6, c, smoothstep(0.11 - aa, 0.11 + aa, losango));
+	c *= 0.70 + 0.30 * ruido(p * 2.3) + 0.14 * (acaso(id) - 0.5);
+	return c * 0.62 * mix(0.35, 1.0, smoothstep(0.004, 0.012 + aa * 0.5, 0.5 - max(q.x, q.y)));
+}
+
+vec3 lajota(vec2 p) {
+	vec2 g = vec2(p.x + p.y, p.x - p.y) / 0.46;
+	vec2 id = floor(g), q = abs(fract(g) - 0.5);
+	float aa = fwidth(g.x) + 0.004;
+	vec3 c = mix(vec3(0.20, 0.080, 0.042), vec3(0.37, 0.165, 0.085), 0.25 + 0.5 * acaso(id) + 0.35 * ruido(p * 9.0));
+	c *= mix(0.40, 1.0, smoothstep(0.010, 0.022 + aa * 0.5, 0.5 - max(q.x, q.y)));
+	// Passadeira vermelha do altar até a porta, com barra dourada.
+	float x = abs(p.x);
+	float d = fwidth(p.x) + 0.002;
+	vec3 pano = vec3(0.36, 0.022, 0.022) * (0.75 + 0.35 * ruido(p * vec2(60.0, 90.0)));
+	pano = mix(vec3(0.58, 0.32, 0.04), pano, smoothstep(0.022 - d, 0.022 + d, abs(x - 0.72)));
+	return mix(pano, c, smoothstep(0.80 - d, 0.80 + d, x));
+}
 
 void vertex() {
 	mundo = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -36,6 +71,8 @@ void fragment() {
 	float vao = min(x, 1.0 - x) * LARGURA;
 	float d = fwidth(p.x) * 0.7;
 	c *= mix(0.25, 1.0, smoothstep(0.0025 - d, 0.0045 + d, min(vao, emenda)));
+	if (piso == 1) c = ladrilho(p);
+	else if (piso == 2) c = lajota(p);
 	// Penumbra debaixo da mesa.
 	c *= mix(0.42, 1.0, smoothstep(0.55, 1.35, length(p / mesa)));
 	ALBEDO = c;

@@ -616,7 +616,7 @@ test('cada boneco tem o seu arquivo para o navegador baixar', async () => {
   const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'bonecos-'));
   fs.cpSync(new URL('../public/bonecos', import.meta.url), path.join(pasta, 'bonecos'), { recursive: true });
   const nomes = fs.readdirSync(path.join(pasta, 'bonecos'));
-  assert.equal(nomes.length, FIGURAS + 3, 'os bonecos, mais a roleta, a roda e o pódio');
+  assert.equal(nomes.length, FIGURAS + 5, 'os bonecos, mais a roleta, a roda, o pódio, o bar e o altar');
   const srv = criarServidor({ pasta });
   await new Promise((ok) => srv.listen(0, ok));
   try {
@@ -650,4 +650,14 @@ test('pódio: no fim vão as três melhores respostas da noite, e antes disso ne
   assert.ok(melhores.every((m) => m.autor && m.cartas.length));
   s.denovo(1);
   assert.deepEqual(s.noite, []);
+});
+
+test('cenário: quem criou a sala escolhe, e só entre os que existem', () => {
+  const s = montar(3);
+  s.configurar(1, { cenario: 'capela' });
+  s.configurar(1, { cenario: 'praia' });
+  assert.equal(s.estadoPara(2).config.cenario, 'capela');
+  assert.throws(() => s.configurar(2, { cenario: 'boteco' }));
+  s.iniciar(1);
+  assert.throws(() => s.configurar(1, { cenario: 'boteco' }));
 });
