@@ -50,7 +50,7 @@ class Musica:
         return t
 
     def gravar(self, nome, volume):
-        fim = round(self.total * 2 * PULSO)
+        fim = max([round(self.total * 2 * PULSO)] + [t for t, _, _ in self.ev])
         corpo = b'\x00\xff\x51\x03' + struct.pack('>I', int(60e6 / self.bpm))[1:]
         antes = 0
         for t, _, e in sorted(self.ev, key=lambda x: x[:2]) + [(fim, 3, b'\xff\x2f\x00')]:
@@ -179,7 +179,38 @@ def capela():
     m.gravar('capela', -21)
 
 
+def menu():
+    """Valsinha de caixinha de música para a tela de entrada: violão, acordeão ao fundo e a caixinha cantando."""
+    m = Musica(104, 32, tempos=3)
+    m.instrumento(0, 24, 78, 52, 60)
+    m.instrumento(1, 21, 44, 84, 70)
+    m.instrumento(2, 10, 92, 60, 80)
+    m.instrumento(3, 32, 74, 64, 30)
+    m.instrumento(4, 71, 62, 44, 70)
+    a = ['Db', 'Db', 'Bbm', 'Bbm', 'Gb', 'Gb', 'Ab7', 'Ab7', 'Db', 'Db', 'Bbm', 'Bbm', 'Gb', 'Ab7', 'Db', 'Ab7',
+         'Bbm', 'Bbm', 'F7', 'F7', 'Bbm', 'Gb', 'F7', 'F7', 'Gb', 'Gb', 'Db', 'Bbm', 'Gb', 'Ab7', 'Db', 'Ab7']
+    # A melodia é nossa. No compasso 17 o clarinete lembra, de longe, o começo da marcha.
+    l = ['F5:2 Ab5:1', 'Ab5:1.5 Gb5:0.5 F5:1', 'F5:2 Db5:1', 'Bb4:3', 'Bb4:1 Db5:1 Gb5:1', 'Gb5:1.5 F5:0.5 Eb5:1', 'Eb5:2 C5:1', 'Ab4:3',
+         'F5:2 Ab5:1', 'Bb5:1.5 Ab5:0.5 F5:1', 'Db5:1 F5:1 Ab5:1', 'F5:3', 'Gb5:1 F5:1 Eb5:1', 'C5:1 Eb5:1 Gb5:1', 'F5:1.5 Eb5:0.5 Db5:1', 'C5:1 -:2',
+         'Bb4:1 Bb4:0.75 Bb4:0.25 Bb4:1', 'Db5:1 C5:1 Bb4:1', 'A4:1 C5:1 Eb5:1', 'Eb5:1 C5:1 A4:1', 'Bb4:1 Db5:0.75 Db5:0.25 F5:1', 'Gb5:1 F5:1 Db5:1', 'C5:1.5 Db5:0.5 C5:1', 'A4:3',
+         'Bb5:2 Gb5:1', 'Gb5:1 Ab5:1 Bb5:1', 'Ab5:2 F5:1', 'Db5:1 F5:1 Ab5:1', 'Gb5:1.5 F5:0.5 Eb5:1', 'Eb5:1 C5:1 Ab4:1', 'Db5:3', '-:3']
+    for c, (nome, linha) in enumerate(zip(a, l)):
+        b, q, ac = ACORDES[nome]
+        t, ns = c * 3, [alt(n) for n in ac.split()]
+        m.nota(3, t, 1.6, alt(b if c % 2 == 0 else q), 70)
+        for k, s in enumerate((0, .5, 1, 1.5, 2, 2.5)):
+            m.nota(0, t + s, 1.2, ([alt(b) + 12] + ns + ns[1::-1])[k], 58 if k else 66)
+        if c >= 8:
+            for n in ns:
+                m.nota(1, t, 2.95, n, 46)
+        meio = 16 <= c < 24
+        m.linha(4 if meio else 2, t, linha, 70 if meio else 78, 0 if meio else 1)
+        if meio:
+            m.linha(2, t, ' '.join(f'{x.split(":")[0]}:{x.split(":")[1]}' for x in linha.split()[:1]), 50, 1)
+    m.gravar('menu', -21)
+
+
 if __name__ == '__main__':
-    for f in (circo, boteco, capela):
+    for f in (circo, boteco, capela, menu):
         if len(sys.argv) < 2 or f.__name__ in sys.argv[1:]:
             f()

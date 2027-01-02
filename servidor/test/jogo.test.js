@@ -611,14 +611,19 @@ test('bonecos: cada um com o seu, e a troca só vale antes de começar', () => {
   s.entrar('Caio', 'inválida');
   const figuras = () => s.jogadores.map((j) => j.figura);
   assert.deepEqual(figuras().slice(0, 2), [5, 6]);
-  s.trocarFigura(1);
-  assert.ok(![5, 6].includes(figuras()[0]));
+  assert.throws(() => s.trocarFigura(1, 6), /Beto já está/);
+  for (const ruim of [undefined, -1, FIGURAS, 1.5, '3']) assert.throws(() => s.trocarFigura(1, ruim));
+  assert.equal(figuras()[0], 5);
   while (s.jogadores.length < MAX_JOGADORES) s.porRobo(1);
-  for (let i = 0; i < 2 * FIGURAS; i++) s.trocarFigura(1);
+  const robo = s.jogadores.find((j) => j.robo);
+  const queria = robo.figura;
+  s.trocarFigura(1, queria);
+  assert.equal(figuras()[0], queria);
+  assert.equal(robo.figura, 5, 'o robô cede o boneco e fica com o outro');
   assert.equal(new Set(figuras()).size, MAX_JOGADORES);
   assert.ok(figuras().every((f) => Number.isInteger(f) && f >= 0 && f < FIGURAS));
   s.iniciar(1);
-  assert.throws(() => s.trocarFigura(1));
+  assert.throws(() => s.trocarFigura(1, robo.figura));
 });
 
 test('cada boneco tem o seu arquivo para o navegador baixar', async () => {

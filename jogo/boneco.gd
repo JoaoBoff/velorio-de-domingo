@@ -7,6 +7,7 @@ extends Node3D
 const ESCALA := 1.25
 const ASSENTO := 0.31
 const BANCO := preload("res://bonecos/banco.glb")
+const DEDO := preload("res://bonecos/dedo.glb")
 
 var figura := 0
 ## Para onde a cabeça vira, somado à animação: lado e altura, em radianos.
@@ -26,6 +27,12 @@ var _pedida := "parado"
 var _giro: OlharDoBoneco
 var _apagado := false
 var _gesto: Tween
+var _dedo: Node3D
+## Para onde a mão direita aponta, e quanto do braço já foi.
+var _mira := Vector3.ZERO
+var _mirando := false
+var _mao_da_mira: Variant = null
+var _esticado := 0.0
 
 
 func _init(qual := 0) -> void:
@@ -136,6 +143,78 @@ func segurar(quantas: int) -> void:
 		_leque.add_child(c)
 
 
+## Leva a mão de um lado ("D" ou "E") até um ponto da cena. Com `estica`, o ombro vai junto se o braço for curto.
+func alcancar(lado: String, ponto: Vector3, forca: float, estica := false) -> void:
+	if _giro:
+		_giro.alvos[lado] = [_ossos.global_transform.affine_inverse() * ponto, forca, estica]
+
+
+func soltar(lado: String) -> void:
+	if _giro and _esticado <= 0.0 or lado == "E" and _giro:
+		_giro.alvos.erase(lado)
+
+
+func sem_cabeca(sim: bool) -> void:
+	if _giro:
+		_giro.sem_cabeca = sim
+
+
+func esconder_leque(sim: bool) -> void:
+	_leque.visible = _ossos != null and not sim
+
+
+## De 0 a 1, o quanto a mão que bate na mesa está erguida. Negativo é a pancada.
+func pancada() -> float:
+	return _giro.braco if _giro else 0.0
+
+
+## Estica o braço direito para um ponto da cena, com o indicador para fora. Com null, recolhe.
+## `mao` é o lugar da mão, para quem se vê em primeira pessoa.
+func apontar(ponto: Variant, mao: Variant = null) -> void:
+	_mirando = ponto != null
+	_mao_da_mira = mao if ponto != null else _mao_da_mira
+	if ponto != null:
+		_mira = ponto if _esticado <= 0.0 else _mira.lerp(ponto, 0.5)
+
+
+func apontando() -> bool:
+	return _mirando or _esticado > 0.0
+
+
+func _esticar(delta: float) -> void:
+	_esticado = move_toward(_esticado, 1.0 if _mirando else 0.0, delta / 0.2)
+	if _esticado <= 0.0:
+		if _dedo and _dedo.visible:
+			_dedo.visible = false
+			_giro.alvos.erase("D")
+		return
+	if not _dedo:
+		_por_dedo()
+	_dedo.visible = true
+	_dedo.scale = Vector3(1, 1, maxf(0.05, _esticado))
+	var ombro := _ossos.global_transform * _ossos.get_bone_global_pose(_ossos.find_bone("braco_D")).origin
+	var onde: Vector3 = ombro + (_mira - ombro).normalized() * 0.72 if _mao_da_mira == null else _mao_da_mira
+	alcancar("D", onde, smoothstep(0.0, 1.0, _esticado), _mao_da_mira != null)
+
+
+## O indicador é uma peça à parte, do kit do pacote, na cor da pele de cada um.
+func _por_dedo() -> void:
+	var osso := BoneAttachment3D.new()
+	_ossos.add_child(osso)
+	osso.bone_name = "antebraco_D"
+	_dedo = DEDO.instantiate()
+	osso.add_child(_dedo)
+	var punho := _giro.punho("D")
+	var frente := punho.normalized()
+	_dedo.transform = Transform3D(Basis.looking_at(-frente, Vector3.UP if absf(frente.y) < 0.9 else Vector3.RIGHT), punho + frente * 0.062)
+	for m: MeshInstance3D in _dedo.find_children("*", "MeshInstance3D", true, false):
+		var mat: BaseMaterial3D = m.mesh.surface_get_material(0).duplicate()
+		var pele := Color(Figuras.TODAS[figura].pele)
+		var base := Color("d9a27c")
+		mat.albedo_color = Color(pele.r / base.r, pele.g / base.g, pele.b / base.b)
+		m.material_override = mat
+
+
 func lugar_da_mao() -> Vector3:
 	return _leque.global_position
 
@@ -169,5 +248,6 @@ func topo() -> Vector3:
 func _process(delta: float) -> void:
 	if not _ossos:
 		return
+	_esticar(delta)
 	_leque.position = _mao() + _folga
 	_giro.alvo = _giro.alvo.lerp(olhar, 1.0 - exp(-4.0 * delta))

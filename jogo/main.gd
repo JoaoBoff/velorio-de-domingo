@@ -125,15 +125,15 @@ func _ready() -> void:
 	voz.aparelho = minhas.voz.get("aparelho", "")
 	voz.ganho = minhas.voz.get("ganho", 1.0)
 	add_child(voz)
-	_ajustar_som()
 	mouse_filter = MOUSE_FILTER_IGNORE
 	mesa = Mesa.new()
 	mesa.fonte_letreiro = LETREIRO
-	mesa.fazer_face = func(dados: Variant, pergunta: bool) -> Control:
-		var c := _face(dados, pergunta, Mesa.FACE)
+	mesa.fazer_face = func(dados: Variant, pergunta: bool, tam := Mesa.FACE) -> Control:
+		var c := _face(dados, pergunta, tam)
 		c.so_texto = true
 		return c
 	add_child(mesa)
+	mesa.eu.pedir_cartas = _mover_mao
 	# A toalha é estampada demais para servir de fundo de texto.
 	veu = ColorRect.new()
 	veu.color = Color(Teatro.FUNDO, 0.86)
@@ -176,6 +176,7 @@ func _ready() -> void:
 
 	rede = Rede.new()
 	Som.endereco = rede.url_http()
+	_ajustar_som()
 	rede.recebeu.connect(_ao_receber)
 	rede.mudou.connect(_ao_mudar_conexao)
 	if OS.has_feature("web"):
@@ -210,6 +211,7 @@ func _process(d: float) -> void:
 	_bater_relogio()
 	_mover_etiquetas()
 	_mover_ferramentas()
+	_apontar()
 	if _salvar_em > 0 and Time.get_ticks_msec() > _salvar_em:
 		_salvar()
 	if telao:
@@ -349,6 +351,9 @@ func _ao_receber(m: Dictionary) -> void:
 		"reacoes":
 			if not veu.visible and not (is_instance_valid(roleta) and not roleta.is_queued_for_deletion()):
 				mesa.reagir(m.lista)
+		"apontar":
+			if not estado.is_empty() and int(m.de) != int(estado.eu):
+				mesa.apontar(int(m.de), m)
 		"urna":
 			_urna = m.votos
 			_favoritas = int(m.get("favoritas", 0))
@@ -478,6 +483,7 @@ func _voltar_ao_inicio() -> void:
 	if is_instance_valid(Janela.aberta):
 		Janela.aberta.queue_free()
 	Som.fundo(false)
+	_ajustar_som()
 	_sentar_plateia(SEM_PLATEIA)
 	_por_no_podio(false)
 	_envios.clear()
@@ -871,7 +877,7 @@ func _carta_viva(chave: Variant, cartas: Array, tam: Vector2, acesa: bool, acao:
 
 
 ## Fileira de cartas que rola para os lados quando não cabe.
-func _fileira(cartas: Array, altura: float) -> ScrollContainer:
+func _fileira(cartas: Array, altura: float, vao := 8) -> ScrollContainer:
 	var s := ScrollContainer.new()
 	s.custom_minimum_size.y = altura
 	s.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -879,7 +885,7 @@ func _fileira(cartas: Array, altura: float) -> ScrollContainer:
 	s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	# Chifres, sol e franja passam da fileira.
 	s.clip_contents = false
-	var l := _linha(8)
+	var l := _linha(vao)
 	l.alignment = BoxContainer.ALIGNMENT_CENTER
 	l.mouse_filter = MOUSE_FILTER_PASS
 	for c in cartas:
@@ -1095,7 +1101,9 @@ func _etiqueta(j: Dictionary) -> Control:
 
 
 func _mover_etiquetas() -> void:
-	var fs := etiquetas.get_children()
+	for x: Control in etiquetas.get_children():
+		x.visible = mesa.a_vista(x.get_meta("id"))
+	var fs := etiquetas.get_children().filter(func(x: Control) -> bool: return x.visible)
 	# Quem está mais perto da câmera escolhe o lugar primeiro.
 	fs.sort_custom(func(a: Control, b: Control) -> bool: return mesa.acima_de(a.get_meta("id")).y > mesa.acima_de(b.get_meta("id")).y)
 	# No PC, a coluna da esquerda ocupa o canto de cima.
@@ -1181,6 +1189,7 @@ func _tela_inicio(m: Control) -> void:
 	v.add_child(_campo(minhas.nome, "Teu nome", 16, func(t: String) -> void:
 		minhas.nome = t
 		_salvar()))
+	v.add_child(_botao_do_boneco())
 	v.add_child(_botao("Criar sala", func() -> void: _entrar("criar"), codigo_digitado == ""))
 	v.add_child(_texto("Já tem sala? Digita o código:", 17, CLARO))
 	var l := _linha()
@@ -1199,6 +1208,30 @@ func _tela_inicio(m: Control) -> void:
 	som.pressed.connect(func() -> void: _abrir(PainelSom.new(self)))
 	k.add_child(som)
 	v.add_child(k)
+
+
+## Quem a pessoa vai ser, com o retrato. Abre todos para escolher.
+func _botao_do_boneco() -> Button:
+	var qual := int(minhas.figura)
+	var b := _botao("Escolher boneco" if qual < 0 else Figuras.TODAS[qual].nome, func() -> void: _abrir(PainelBonecos.new(self)), false)
+	if qual >= 0:
+		b.icon = PainelBonecos.retrato(qual)
+		b.add_theme_constant_override("icon_max_width", 42)
+		b.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		b.add_theme_constant_override("h_separation", 10)
+		for e in ["normal", "hover", "pressed", "disabled"]:
+			b.get_theme_stylebox(e).content_margin_top = 4
+			b.get_theme_stylebox(e).content_margin_bottom = 4
+	return b
+
+
+func _escolher_boneco(qual: int) -> void:
+	if estado.is_empty():
+		minhas.figura = qual
+		_salvar()
+		_redesenhar()
+	else:
+		rede.enviar({"t": "figura", "qual": qual})
 
 
 ## Mostra um painel por cima de tudo, menos do aviso.
@@ -1260,7 +1293,7 @@ func _tela_lobby(m: Control) -> void:
 	a.add_child(_texto("Na mesa (%d): %s" % [estado.jogadores.size(), ", ".join(estado.jogadores.map(func(j: Dictionary) -> String:
 		return j.nome + (" (subindo ao palco)" if j.get("subindo", false) else " (caiu)" if not j.online else (" (criou a sala)" if j.id == estado.dono else (" (robô)" if j.robo else "")))))], 16))
 	var bonecos := _linha(6)
-	bonecos.add_child(_botao("Boneco" if retrato else "Trocar boneco", func() -> void: rede.enviar({"t": "figura"}), false))
+	bonecos.add_child(_botao("Boneco" if retrato else "Escolher boneco", func() -> void: _abrir(PainelBonecos.new(self)), false))
 	var robos := bonecos if retrato else _linha(8)
 	if dono:
 		robos.add_child(_botao("Pôr robô", func() -> void: rede.enviar({"t": "robo"}), false, estado.jogadores.size() < 10))
@@ -1525,7 +1558,10 @@ func _por_ferramentas() -> void:
 	gestos.pressed.connect(_abrir_gestos)
 	var som := BotaoIcone.new("som")
 	som.pressed.connect(func() -> void: _abrir(PainelSom.new(self)))
-	for b in [mic, gestos, som]:
+	var camera := BotaoIcone.new("camera", "C")
+	camera.name = "Camera"
+	camera.pressed.connect(_trocar_camera)
+	for b in [mic, gestos, camera, som]:
 		ferramentas.add_child(b)
 	add_child(ferramentas)
 	voz.mudou.connect(func() -> void:
@@ -1547,6 +1583,7 @@ func _vao_com_ferramentas(em_pe: bool) -> Control:
 
 
 func _lugar_das_ferramentas(em_pe: bool) -> Control:
+	ferramentas.get_node("Camera").visible = _sou_da_mesa()
 	var n := ferramentas.get_children().filter(func(b: Control) -> bool: return b.visible).size()
 	_vaga = Control.new()
 	_vaga.mouse_filter = MOUSE_FILTER_IGNORE
@@ -1592,8 +1629,107 @@ func _na_mesa() -> bool:
 	return tela == "sala" and not telao and not estado.is_empty()
 
 
+## No meio da partida, com a câmera nos olhos do próprio boneco ou atrás dele.
+func _sou_da_mesa() -> bool:
+	return _na_mesa() and estado.fase != "lobby" and not no_podio
+
+
+func _trocar_camera() -> void:
+	if _sou_da_mesa():
+		mesa.eu.trocar()
+		_redesenhar()
+
+
+# As cartas da mão em primeira pessoa: os lugares delas na tela são os mesmos botões de sempre, só que quem
+# aparece é a carta 3D que o boneco segura.
+var _lugares := []
+
+
+func _mover_mao() -> Array:
+	var lista := []
+	if mesa.eu.dentro():
+		_lugares = _lugares.filter(func(x: Dictionary) -> bool: return is_instance_valid(x.botao) and x.botao.is_inside_tree())
+		var larga := get_viewport_rect().size.x
+		for x: Dictionary in _lugares:
+			var r: Rect2 = x.botao.get_global_rect()
+			# Um leque aberto: as da ponta inclinam e descem um pouco.
+			var lado := (r.get_center().x - larga / 2) / (larga / 2)
+			lista.append({"chave": x.chave, "dados": x.dados, "centro": r.get_center() + Vector2(0, lado * lado * 15.0), "tam": r.size, "giro": lado * 0.11, "apagada": x.apagada})
+	return lista
+
+
+# --- Apontar e olhar em volta ------------------------------------------------------
+
+var _aponta_ate := 0
+var _aponta_desde := 0
+var _ultima_mira := {}
+var _mandou_mira := 0
+var _dedo := Vector2(-1, -1)
+
+
+## Com a tecla apertada, aponta enquanto ela durar. Com um toque rápido ou pelo menu, por alguns segundos.
+func _comecar_a_apontar(ms: int) -> void:
+	_aponta_desde = Time.get_ticks_msec()
+	_aponta_ate = _aponta_desde + ms
+	_dedo = Vector2(-1, -1)
+
+
+func _apontar() -> void:
+	var toque := DisplayServer.is_touchscreen_available()
+	var tela_ := get_viewport_rect().size
+	var mouse := get_global_mouse_position()
+	mesa.eu.ponteiro = (mouse / tela_ * 2.0 - Vector2.ONE).clampf(-1.0, 1.0) if not toque and get_window().has_focus() else Vector2.ZERO
+	var agora := Time.get_ticks_msec()
+	var ligado := agora < _aponta_ate and _sou_da_mesa() and mesa.eu.boneco != null
+	mesa.eu.mirando = ligado
+	if not ligado:
+		if not _ultima_mira.is_empty():
+			_ultima_mira = {}
+			rede.enviar({"t": "apontar", "fim": true})
+			if mesa.eu.boneco:
+				mesa.eu.boneco.apontar(null)
+		return
+	var onde := mouse
+	if toque:
+		onde = _dedo if _dedo.x >= 0 else tela_ * Vector2(0.5, 0.33)
+		mesa.eu.ponteiro = (onde / tela_ * 2.0 - Vector2.ONE).clampf(-1.0, 1.0) if _dedo.x >= 0 else Vector2.ZERO
+	var alvo: Dictionary = mesa.eu.apontar(onde)
+	var m := {"t": "apontar"}
+	if alvo.has("para"):
+		m.para = int(alvo.para)
+	else:
+		var p: Vector3 = (mesa.eu.boneco.transform.affine_inverse() * alvo.onde).snappedf(0.05)
+		m.merge({"x": p.x, "y": p.y, "z": p.z})
+	# Parado, repete de vez em quando, para os outros saberem que o braço continua erguido.
+	if agora - _mandou_mira > (110 if m != _ultima_mira else 600):
+		_mandou_mira = agora
+		_ultima_mira = m
+		rede.enviar(m)
+
+
+## Arrastar a cena (botão direito no PC, dedo no celular) vira a cabeça do boneco.
+func _unhandled_input(e: InputEvent) -> void:
+	if not _sou_da_mesa():
+		mesa.eu.arrastando = false
+		return
+	var toque := DisplayServer.is_touchscreen_available()
+	if e is InputEventScreenTouch:
+		_dedo = e.position if e.pressed else _dedo
+		mesa.eu.arrastando = e.pressed
+	elif e is InputEventScreenDrag:
+		_dedo = e.position
+		if Time.get_ticks_msec() >= _aponta_ate:
+			mesa.eu.girar(e.relative, get_viewport_rect().size)
+	elif e is InputEventMouseButton and not toque and e.button_index == MOUSE_BUTTON_RIGHT:
+		mesa.eu.arrastando = e.pressed
+	elif e is InputEventMouseMotion and not toque and mesa.eu.arrastando:
+		mesa.eu.girar(e.relative, get_viewport_rect().size)
+
+
 func _fazer_gesto(n: int) -> void:
-	if _na_mesa() and n < Gestos.TODOS.size():
+	if _sou_da_mesa() and n < Gestos.TODOS.size() and Gestos.TODOS[n].id == "apontar":
+		_comecar_a_apontar(6000 if DisplayServer.is_touchscreen_available() else 4000)
+	elif _na_mesa() and n < Gestos.TODOS.size():
 		rede.enviar({"t": "gesto", "n": n})
 
 
@@ -1604,19 +1740,24 @@ func _ver_gesto(de: int, n: int) -> void:
 	mesa.gesticular(de, n)
 	if Gestos.SONS.has(g.id):
 		Som.tocar(Gestos.SONS[g.id], 0.35)
-	if de == int(estado.eu) and estado.fase != "lobby":
-		_avisar(g.feito)
 
 
-## V fala, G abre os gestos, e de 1 a 8 cada gesto.
+## V fala, G abre os gestos, C troca a câmera, e de 1 a 8 cada gesto.
 func _unhandled_key_input(e: InputEvent) -> void:
 	if not _na_mesa() or e.is_echo():
 		return
 	if e.keycode == KEY_V:
 		voz.apertar(e.pressed)
+	elif e.keycode in [KEY_4, KEY_KP_4] and _sou_da_mesa():
+		if e.pressed:
+			_comecar_a_apontar(3600000)
+		else:
+			_aponta_ate = 0 if Time.get_ticks_msec() - _aponta_desde > 350 else Time.get_ticks_msec() + 2500
 	elif e.pressed and not e.is_command_or_control_pressed() and not e.alt_pressed:
 		if e.keycode == KEY_G:
 			_abrir_gestos()
+		elif e.keycode == KEY_C:
+			_trocar_camera()
 		var n: int = e.keycode - KEY_1 if e.keycode <= KEY_8 else e.keycode - KEY_KP_1
 		if n >= 0 and n < 8:
 			_fazer_gesto(n)
@@ -1626,6 +1767,7 @@ func _notification(o_que: int) -> void:
 	# Quem troca de janela com a tecla apertada não fica com o microfone aberto.
 	if o_que == NOTIFICATION_APPLICATION_FOCUS_OUT and voz:
 		voz.apertar(false)
+		_aponta_ate = 0
 
 
 # --- Som ------------------------------------------------------------------------
@@ -1636,7 +1778,7 @@ func _ajustar_som() -> void:
 	Som.ajustar(minhas.volumes, minhas.som == 0.0 or minhas.som < 0.0 and celular and estado.get("telao", false))
 	if voz:
 		voz.ajustou_som()
-	Som.musica(estado.config.get("cenario", "circo") if not estado.is_empty() else "")
+	Som.musica(estado.config.get("cenario", "circo") if not estado.is_empty() else "menu")
 	for b in ferramentas.get_children() if ferramentas else []:
 		b.queue_redraw()
 
@@ -2041,13 +2183,20 @@ func _tela_jogo(m: Control) -> void:
 	var tam := Vector2(140, 198) if not retrato else Vector2(145, 203)
 	if telao:
 		tam = _tamanho_no_telao()
+	var nos_olhos: bool = mesa.eu.ligada and mesa.eu.boneco != null
+	_lugares = []
 	if fase in ["passando", "jogando"]:
 		for c in estado.mao:
 			var id := int(c.id)
 			var pos := selecao.find(id)
 			var pode := not pronto
 			var k := _carta_viva("m%d" % id, [c], tam, pos >= 0, _marcar.bind(id) if pode else Callable(), str(pos + 1) if pos >= 0 and n > 1 and fase == "jogando" and not trocando else "")
-			if not pode:
+			if nos_olhos:
+				# Quem aparece é a carta 3D que o boneco segura: veja _mover_mao.
+				var botao: Button = k.get_child(0)
+				botao.get_child(0).visible = false
+				_lugares.append({"chave": id, "dados": c, "botao": botao, "apagada": not pode})
+			elif not pode:
 				k.modulate = Color(0.72, 0.72, 0.78)
 			cartas.append(k)
 		for id in selecao if fase == "jogando" and not trocando else []:
@@ -2100,6 +2249,9 @@ func _tela_jogo(m: Control) -> void:
 	var avisos := _coluna(8)
 	avisos.mouse_filter = MOUSE_FILTER_IGNORE
 	avisos.add_child(pergunta)
+	# No celular a pergunta ocupa o topo: as plaquinhas de nome ficam abaixo dela.
+	if retrato:
+		_faixas = avisos
 	if estado.config.rodadas > 0:
 		avisos.add_child(_contagem_de_rodadas())
 	avisos.add_child(_faixa_regra())
@@ -2126,7 +2278,6 @@ func _tela_jogo(m: Control) -> void:
 			canto.add_child(urna)
 		elif retrato:
 			avisos.add_child(urna)
-			_faixas = avisos
 		else:
 			urna.custom_minimum_size.x = 224
 			urna.size_flags_vertical = SIZE_SHRINK_BEGIN
@@ -2197,7 +2348,7 @@ func _tela_jogo(m: Control) -> void:
 		acoes.add_child(acao)
 	pilha.add_child(l)
 	if not telao or not cartas.is_empty():
-		rolagem = _fileira(cartas, tam.y + (62 if legendas else 36))
+		rolagem = _fileira(cartas, tam.y + (62 if legendas else 36), (-10 if retrato else -14) if nos_olhos and fase in ["passando", "jogando"] else 8)
 		pilha.add_child(rolagem)
 	if retrato:
 		pilha.add_child(acoes)

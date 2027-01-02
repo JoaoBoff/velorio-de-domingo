@@ -476,7 +476,12 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
       case 'gesto':
         if (sala.fazerGesto(id, m.n)) paraMesa(sala, { t: 'gesto', de: id, n: m.n });
         return;
-      case 'figura': sala.trocarFigura(id); break;
+      case 'apontar': {
+        const onde = sala.apontar(id, m);
+        if (onde) paraMesa(sala, { t: 'apontar', de: id, ...onde });
+        return;
+      }
+      case 'figura': sala.trocarFigura(id, m.qual); break;
       case 'robo': if (m.tirar) sala.tirarRobo(id); else sala.porRobo(id); break;
       case 'chamar': subirAoPalco(sala, id, m.id); break;
       case 'iniciar': sala.iniciar(id); break;

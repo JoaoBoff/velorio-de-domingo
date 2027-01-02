@@ -1,22 +1,22 @@
 class_name Figuras
 ## O elenco da mesa, do pacote Mamulengo. A ordem é a mesma do servidor, que guarda só o número.
-## `alto` é a altura do modelo acima do banco.
+## `alto` é a altura do modelo acima do banco. `pele` é a tinta da pele em elenco.py.
 ## Os modelos ficam em `bonecos/` e não se mexe na forma deles: veja arte/mamulengo/ESTILO.md.
 
 const TODAS := [
-	{"arquivo": "coveiro", "nome": "Tião Coveiro", "alto": 1.1},
-	{"arquivo": "viuva", "nome": "Dona Perpétua", "alto": 0.99},
-	{"arquivo": "padre", "nome": "Padre Onofre", "alto": 0.88},
-	{"arquivo": "executivo", "nome": "Doutor Astolfo", "alto": 0.87},
-	{"arquivo": "atendente", "nome": "Keila do SAC", "alto": 0.99},
-	{"arquivo": "estagiario", "nome": "Estagiário Enzo", "alto": 0.98},
-	{"arquivo": "tio", "nome": "Tio Valdir", "alto": 0.89},
-	{"arquivo": "peao", "nome": "Compadre Tonho", "alto": 0.95},
-	{"arquivo": "perua", "nome": "Dona Shirley", "alto": 0.95},
-	{"arquivo": "zumbi", "nome": "Finado Jurandir", "alto": 0.91},
-	{"arquivo": "soldado", "nome": "Cabo Nogueira", "alto": 0.94},
-	{"arquivo": "profeta", "nome": "Profeta Severino", "alto": 1.1},
-	{"arquivo": "sindico", "nome": "Seu Adalberto", "alto": 0.86},
+	{"arquivo": "coveiro", "nome": "Tião Coveiro", "alto": 1.1, "pele": "c9a98c"},
+	{"arquivo": "viuva", "nome": "Dona Perpétua", "alto": 0.99, "pele": "dcaa86"},
+	{"arquivo": "padre", "nome": "Padre Onofre", "alto": 0.88, "pele": "dd9b74"},
+	{"arquivo": "executivo", "nome": "Doutor Astolfo", "alto": 0.87, "pele": "e0a37c"},
+	{"arquivo": "atendente", "nome": "Keila do SAC", "alto": 0.99, "pele": "c88761"},
+	{"arquivo": "estagiario", "nome": "Estagiário Enzo", "alto": 0.98, "pele": "e9b796"},
+	{"arquivo": "tio", "nome": "Tio Valdir", "alto": 0.89, "pele": "b8774e"},
+	{"arquivo": "peao", "nome": "Compadre Tonho", "alto": 0.95, "pele": "c98a60"},
+	{"arquivo": "perua", "nome": "Dona Shirley", "alto": 0.95, "pele": "e8ae87"},
+	{"arquivo": "zumbi", "nome": "Finado Jurandir", "alto": 0.91, "pele": "95ad63"},
+	{"arquivo": "soldado", "nome": "Cabo Nogueira", "alto": 0.94, "pele": "c99069"},
+	{"arquivo": "profeta", "nome": "Profeta Severino", "alto": 1.1, "pele": "c48c67"},
+	{"arquivo": "sindico", "nome": "Seu Adalberto", "alto": 0.86, "pele": "cd8f6a"},
 ]
 
 static var _cenas := {}
