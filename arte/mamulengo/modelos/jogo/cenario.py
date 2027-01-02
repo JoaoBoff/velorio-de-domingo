@@ -1,6 +1,7 @@
-"""Peças de cenário do jogo, feitas com o mesmo kit dos bonecos: a roleta, o pódio, o bar e o altar.
+"""Peças de cenário do jogo, feitas com o mesmo kit dos bonecos: a roleta, o pódio, o bar, o altar
+e o que a plateia joga (tomate, rosa e o respingo).
 
-    python cenario.py -- roleta roda podio bar altar tintas
+    python cenario.py -- roleta roda podio bar altar tomate rosa respingo tintas
 
 Roda no Blender 5.3 ou com o pacote `bpy` do pip. Os GLB saem em glb/ e vão para jogo/bonecos;
 `tintas` gera as texturas das fatias da roleta (tintas_cor.png e tintas_normal.png).
@@ -365,6 +366,62 @@ def altar():
     return None
 
 
+def tomate():
+    """Tomate entalhado, para a plateia jogar. O centro fica na origem."""
+    casca = tinta('tomate', '#c1362c', .75)
+    verde = tinta('talo', '#2e6b44', .18)
+    with parte('raiz', 620):
+        gomos = [ellipsoid('gomo', (math.cos(a) * .10, math.sin(a) * .10, 0), (.25, .25, .255), casca, seg=24, rings=16)
+                 for a in (2 * PI * k / 5 + .2 for k in range(5))]
+        t = sculpt('tomate', gomos, casca, voxel=.02, smooth=2)
+        carve(t, 46, .022, seed=31)
+    with parte('raiz', 150):
+        for k in range(5):
+            a = 2 * PI * k / 5 + .5
+            x, y = math.cos(a), math.sin(a)
+            tube('sepala', [(0, 0, .25), (x * .11, y * .11, .285), (x * .22, y * .22, .22 + .03 * (k % 2))], [.03, .035, .006], verde, seg=6, steps=3)
+        cyl('talo', (0, 0, .24), (.03, .01, .37), .028, .022, mat=verde, seg=7, bevel=0)
+
+
+def rosa():
+    """A rosa da Dona Perpétua, com cabo, para a plateia jogar."""
+    petala = tinta('rosa', '#c81e30', .45)
+    verde = tinta('folha', '#2e6b44', .5)
+    with parte('raiz', 560):
+        for volta, (n, r, z, t) in enumerate(((6, .17, .30, .125), (4, .085, .35, .10))):
+            for k in range(n):
+                a = 2 * PI * k / n + volta * .4
+                ellipsoid('petala', (math.cos(a) * r, math.sin(a) * r, z + .015 * (k % 2)), (t, t, .06), petala,
+                          rot=(math.sin(a) * .5, -math.cos(a) * .5, 0), seg=14, rings=8)
+        ellipsoid('miolo', (0, 0, .385), (.062, .062, .045), MAT['amarelo'], seg=12, rings=8)
+    with parte('raiz', 130):
+        tube('cabo', [(0, 0, .28), (.02, .01, -.05), (-.01, 0, -.42)], [.026, .024, .020], verde, seg=7, steps=4)
+        for s in (-1, 1):
+            ellipsoid('folha', (s * .11, 0, -.05 - .07 * s), (.11, .05, .018), verde, rot=(0, -s * .5, 0), seg=12, rings=6)
+
+
+def respingo():
+    """O que sobra do tomate na mesa: uma mancha entalhada, com sementes."""
+    casca = tinta('polpa', '#c1362c', .5)
+    rnd = random.Random(5)
+    pontas = []
+    for k in range(22):
+        a = 2 * PI * k / 22
+        r = (.50 if k % 2 == 0 else .27) * rnd.uniform(.78, 1.15)
+        pontas.append((math.cos(a) * r, math.sin(a) * r))
+    with parte('raiz', 420) as p:
+        m = slab('mancha', pontas, 0, .035, casca, bevel=.012)
+        remesh(m, .018, 3)
+        for k in range(5):
+            a = 2 * PI * k / 5 + .3
+            cyl('gota', (math.cos(a) * .62, .0, math.sin(a) * .62), (math.cos(a) * .62, -.02, math.sin(a) * .62), .035 + .02 * (k % 2), mat=casca, seg=9, bevel=.005)
+        ellipsoid('resto', (.05, -.03, .03), (.15, .07, .13), casca, seg=14, rings=8)
+    with pintura(p):
+        for k in range(13):
+            a, r = rnd.uniform(0, 2 * PI), rnd.uniform(.12, .33)
+            ellipsoid('semente', (math.cos(a) * r, -.022, math.sin(a) * r), (.022, .012, .014), MAT['amarelo'], rot=(0, a, 0), seg=8, rings=6)
+
+
 def tintas(res=2048):
     """Quatro tampos de tábua, um de cada tinta, assados num quadrado só: vermelho, creme, azul e amarelo."""
     PECAS.clear()
@@ -400,7 +457,8 @@ def tintas(res=2048):
         img.save()
 
 
-CENARIO = {'roleta': (roleta, 2048), 'roda': (roda, 1024), 'podio': (podio, 2048), 'bar': (bar, 2048), 'altar': (altar, 2048)}
+CENARIO = {'roleta': (roleta, 2048), 'roda': (roda, 1024), 'podio': (podio, 2048), 'bar': (bar, 2048), 'altar': (altar, 2048),
+           'tomate': (tomate, 512), 'rosa': (rosa, 512), 'respingo': (respingo, 512)}
 
 if __name__ == '__main__':
     os.makedirs(os.path.join(AQUI, 'glb'), exist_ok=True)

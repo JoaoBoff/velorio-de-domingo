@@ -1,6 +1,7 @@
 // Regras do jogo. Não sabe nada de rede: o server.js chama e distribui o estado.
 import { randomUUID, randomInt } from 'node:crypto';
 import { Fama } from './fama.js';
+import { Plateia, maisVotado } from './plateia.js';
 
 export const MAO = 7;
 export const MIN_JOGADORES = 3;
@@ -48,7 +49,7 @@ const embaralhar = (lista) => {
   return a;
 };
 
-const limpar = (v, max) =>
+export const limpar = (v, max) =>
   typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '';
 
 const limparLista = (lista) =>
@@ -82,7 +83,8 @@ export class Sala {
     this.fama = fama;
     this.jogadores = [];
     this.dono = null;
-    this.config = { cenario: CENARIOS[0], meta: 5, baralho: this.opcoes[0].id, tempo: 20, roleta: REGRAS.map((r) => r.id) };
+    this.config = { cenario: CENARIOS[0], meta: 5, baralho: this.opcoes[0].id, tempo: 20, roleta: REGRAS.map((r) => r.id), plateia: true };
+    this.plateia = new Plateia();
     this.proximoId = 1;
     this.imagens = new Map(); // hash -> bytes do JPEG
     this.prazoImagens = 0;
@@ -103,6 +105,10 @@ export class Sala {
     this.subiram = []; // cartas que subiram de nível na rodada
     this.noite = []; // as respostas que venceram cada rodada, para o pódio
     this.regra = null;
+    this.regraDaPlateia = false; // se a regra da rodada saiu do voto
+    this.favorita = null; // autor da resposta preferida da plateia
+    this.plateia.urna = null;
+    this.plateia.favoritas.clear();
     this.passadas = new Map(); // quem passa -> id da carta, que fica na mão até todos escolherem
     this.votos = new Map(); // quem vota -> autor da jogada
     this.automatica = false; // se o relógio escolheu no lugar do juiz ou de algum votante
@@ -247,13 +253,14 @@ export class Sala {
     for (const hash of this.imagens.keys()) if (!usadas.has(hash)) this.imagens.delete(hash);
   }
 
-  configurar(id, { cenario, meta, baralho, tempo, roleta }) {
+  configurar(id, { cenario, meta, baralho, tempo, roleta, plateia }) {
     if (id !== this.dono) falha('Só quem criou a sala muda isso.');
     if (this.fase !== 'lobby') falha('Dá pra mudar só antes de começar.');
     if (CENARIOS.includes(cenario)) this.config.cenario = cenario;
     if ([3, 5, 7, 10].includes(meta)) this.config.meta = meta;
     if (this.opcoes.some((b) => b.id === baralho)) this.config.baralho = baralho;
     if (TEMPOS.includes(tempo)) this.config.tempo = tempo;
+    if (typeof plateia === 'boolean') this.config.plateia = plateia;
     if (Array.isArray(roleta)) this.config.roleta = REGRAS.map((r) => r.id).filter((r) => roleta.includes(r));
   }
 
@@ -305,7 +312,11 @@ export class Sala {
   novaRodada() {
     this.rodada++;
     this.automatica = false;
-    this.regra = this.sortearRegra();
+    const escolhida = this.plateia.fecharUrna();
+    this.plateia.favoritas.clear();
+    this.favorita = null;
+    this.regra = escolhida ?? this.sortearRegra();
+    this.regraDaPlateia = !!escolhida;
     this.fase = this.regra === 'passar' ? 'passando' : 'jogando';
     this.jogadas = new Map();
     this.passadas = new Map();
@@ -454,6 +465,9 @@ export class Sala {
     }
     const juiz = this.regra === 'propina' && this.achar(this.juiz);
     if (juiz) this.pontuar(juiz, 1);
+    // A preferida da plateia ganha 1 ponto, mesmo que o juiz tenha escolhido outra.
+    this.favorita = maisVotado([...this.plateia.favoritas.values()].filter((a) => this.jogadas.has(a) && this.achar(a)));
+    if (this.favorita !== null) this.pontuar(this.achar(this.favorita), 1);
     this.subiram = this.fama.registrar(
       [...this.jogadas].map(([a, cartas]) => ({ cartas, venceu: autores.includes(a) })),
       this.regra !== 'sorteio' && !this.automatica,
@@ -466,6 +480,7 @@ export class Sala {
     }
     for (const cartas of this.jogadas.values()) this.descarte.push(...cartas);
     this.fase = this.jogadores.some((j) => j.pontos >= this.config.meta) ? 'fim' : 'resultado';
+    if (this.fase === 'resultado') this.plateia.abrirUrna(this.config.roleta, this.regra);
   }
 
   pontuar(j, n) {
@@ -486,7 +501,35 @@ export class Sala {
   proxima(id) {
     if (this.fase !== 'resultado') return;
     if (id !== undefined && id !== this.dono && id !== this.juiz) falha('Espera o juiz ou quem criou a sala.');
+    if (id !== undefined && this.plateia.espera() > 0) falha('A plateia ainda está votando a próxima regra.');
     this.novaRodada();
+  }
+
+  // A plateia escolhe a resposta preferida enquanto a mesa decide. Dá para trocar de voto.
+  votarFavorita(pessoa, indice) {
+    if (!['julgando', 'votando'].includes(this.fase)) falha('Agora não é hora de votar.');
+    this.plateia.favoritas.set(pessoa, this.ordem[indice] ?? falha('Voto inválido.'));
+  }
+
+  // O que a plateia vê: nada da mão de ninguém, e os autores só depois da escolha.
+  estadoPlateia() {
+    const revelado = ['resultado', 'fim'].includes(this.fase);
+    return {
+      t: 'palco', codigo: this.codigo, fase: this.fase, rodada: this.rodada, meta: this.config.meta,
+      juiz: this.achar(this.juiz)?.nome ?? null,
+      regra: REGRAS.find((r) => r.id === this.regra) ?? null, regraDaPlateia: this.regraDaPlateia,
+      pergunta: this.pergunta, lacunas: this.quantas(),
+      jogadores: this.jogadores.map((j) => ({ nome: j.nome, pontos: j.pontos, online: j.online, pronto: this.pronto(j), ganhou: this.ganhos.get(j.id) ?? 0 })),
+      jogadas: ['julgando', 'votando'].includes(this.fase) || revelado
+        ? this.ordem.filter((a) => this.jogadas.has(a)).map((a) => ({
+            cartas: this.jogadas.get(a).map(({ texto, imagem }) => ({ texto, imagem })),
+            ...(revelado && { autor: this.achar(a)?.nome ?? 'Quem saiu', venceu: this.vencedores.includes(a), favorita: this.favorita === a }),
+          }))
+        : [],
+      urna: this.plateia.regrasDaUrna(), restaUrna: this.plateia.espera(),
+      resta: this.emRodada() ? Math.max(0, this.prazo - Date.now()) : 0, duracao: this.duracao,
+      total: this.plateia.total,
+    };
   }
 
   // Acabou o tempo: o jogo escolhe no sorteio por quem está na mesa e ainda não agiu.
@@ -564,7 +607,8 @@ export class Sala {
       nossas: { perguntas: soma('perguntas'), respostas: soma('respostas') },
       jogadores: this.jogadores.map((j) => ({ id: j.id, nome: j.nome, figura: j.figura, robo: !!j.robo, pontos: j.pontos, online: j.online, jogou: this.jogadas.has(j.id), pronto: this.pronto(j), ganhou: this.ganhos.get(j.id) ?? 0 })),
       regras: REGRAS, tempos: TEMPOS,
-      roleta: REGRAS.filter((r) => this.config.roleta.includes(r.id)), regra: this.regra,
+      roleta: REGRAS.filter((r) => this.config.roleta.includes(r.id)), regra: this.regra, regraDaPlateia: this.regraDaPlateia,
+      urna: this.plateia.regrasDaUrna(), restaUrna: this.plateia.espera(),
       pergunta: this.pergunta,
       subiram: this.subiram,
       melhores: this.fase === 'fim' ? this.melhores() : [],
@@ -574,7 +618,7 @@ export class Sala {
         ? this.ordem.filter((a) => this.jogadas.has(a)).map((a) => ({
             cartas: this.jogadas.get(a).map(({ texto, imagem }) => comNivel({ texto, imagem })),
             ...((revelado || this.regra === 'aberta') && { autor: this.achar(a)?.nome ?? 'Quem saiu' }),
-            ...(revelado && { venceu: this.vencedores.includes(a) }),
+            ...(revelado && { venceu: this.vencedores.includes(a), favorita: this.favorita === a }),
             ...(revelado && this.regra === 'mesa' && { votos: this.contarVotos(a) }),
           }))
         : [],

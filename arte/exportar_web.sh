@@ -8,7 +8,7 @@ mkdir -p servidor/public/bonecos
 rm -f servidor/public/bonecos/*.scn
 for glb in jogo/bonecos/*.glb; do
 	nome=$(basename "$glb" .glb)
-	case $nome in banco|mesa) continue ;; esac
+	case $nome in banco|mesa|tomate|rosa|respingo) continue ;; esac
 	cena=$(sed -n 's|^path="res://\(.*\)"$|\1|p' "$glb.import")
 	cp "jogo/$cena" "servidor/public/bonecos/$nome.scn"
 done

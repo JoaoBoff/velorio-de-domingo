@@ -32,6 +32,12 @@ const FONTE_CARTA := preload("res://fontes/alegreya-sans-extra.woff2")
 var rede: Rede
 var tela := "inicio"
 var estado := {}
+## Quem assiste: {total, gente}. E o endereço da plateia: {url, qr}.
+var plateia := {"total": 0, "gente": []}
+var da_plateia := {}
+var _urna := []
+## O que fica no alto da tela do celular durante a votação, para as plaquinhas não irem para trás.
+var _faixas: Control
 var selecao: Array[int] = []
 ## Perguntas são textos. Respostas são {"texto", "imagem"}, onde imagem é o hash do arquivo ou "".
 var minhas := {"nome": "", "perguntas": [], "respostas": [], "figura": -1.0}
@@ -107,6 +113,11 @@ func _ready() -> void:
 	etiquetas.set_anchors_preset(PRESET_FULL_RECT)
 	etiquetas.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(etiquetas)
+	var gritos := Control.new()
+	gritos.set_anchors_preset(PRESET_FULL_RECT)
+	gritos.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(gritos)
+	mesa.arquibancada.gritos = gritos
 	palco = MarginContainer.new()
 	palco.set_anchors_preset(PRESET_FULL_RECT)
 	palco.mouse_filter = MOUSE_FILTER_IGNORE
@@ -220,6 +231,8 @@ func _ao_mudar_conexao(ok: bool) -> void:
 func _ao_receber(m: Dictionary) -> void:
 	match m.t:
 		"entrou":
+			da_plateia = m.get("plateia", {})
+			_sentar_plateia({"total": 0, "gente": []})
 			rede.retomada = {"t": "voltar", "codigo": m.codigo, "token": m.token}
 			_guardar_sessao(JSON.stringify(rede.retomada))
 			_tentativas.clear()
@@ -245,6 +258,17 @@ func _ao_receber(m: Dictionary) -> void:
 			_enviar_imagem()
 		"erro":
 			_avisar(m.msg)
+		"plateia":
+			var antes_n: int = int(plateia.total)
+			_sentar_plateia(m)
+			if (antes_n == 0) != (int(m.total) == 0) or estado.get("fase") == "lobby":
+				_redesenhar()
+		"reacoes":
+			if not veu.visible and not (is_instance_valid(roleta) and not roleta.is_queued_for_deletion()):
+				mesa.reagir(m.lista)
+		"urna":
+			_urna = m.votos
+			_contar_urna()
 		"estado":
 			var antes: Dictionary = estado
 			estado = m
@@ -256,6 +280,7 @@ func _ao_receber(m: Dictionary) -> void:
 			_tempo_acabou = int(m.resta) <= 0
 			if antes.get("rodada") != m.rodada or antes.get("fase") != m.fase:
 				selecao.clear()
+				_urna = []
 			if tela == "editor":
 				if m.fase == "lobby" or antes.get("fase") == m.fase:
 					return
@@ -309,7 +334,7 @@ func _por_no_podio(sim: bool) -> void:
 func _girar_roleta() -> void:
 	if is_instance_valid(roleta):
 		roleta.queue_free()
-	roleta = Roleta.new(estado.roleta, estado.regra, mesa)
+	roleta = Roleta.new(estado.roleta, estado.regra, mesa, estado.get("regraDaPlateia", false))
 	add_child(roleta)
 	_esconder_mesa(true)
 	roleta.tree_exiting.connect(_esconder_mesa.bind(false))
@@ -348,6 +373,7 @@ func _voltar_ao_inicio() -> void:
 	rede.retomada = {}
 	_guardar_sessao("")
 	estado = {}
+	_sentar_plateia({"total": 0, "gente": []})
 	_por_no_podio(false)
 	_envios.clear()
 	_texturas.clear()
@@ -685,7 +711,15 @@ func _carta_viva(chave: Variant, cartas: Array, tam: Vector2, acesa: bool, acao:
 	b.mouse_exited.connect(func() -> void:
 		for f in faces:
 			f.endireitar())
-	if marca != "":
+	if marca.length() > 2:
+		# Recado inteiro: fica no meio, em cima da carta.
+		var n := _texto(marca, 15, PAPEL)
+		n.autowrap_mode = TextServer.AUTOWRAP_OFF
+		n.add_theme_stylebox_override("normal", _caixa(BRASA, 11, 5))
+		n.size = n.get_combined_minimum_size()
+		n.position = Vector2((largura - n.size.x) / 2, -12)
+		b.add_child(n)
+	elif marca != "":
 		var n := _texto(marca, 21, TINTA, true)
 		n.autowrap_mode = TextServer.AUTOWRAP_OFF
 		n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -908,20 +942,31 @@ func _mover_etiquetas() -> void:
 		fim -= 334
 	elif not retrato and no_podio:
 		fim -= 350
+	elif not retrato and not estado.is_empty() and not estado.get("urna", []).is_empty():
+		fim -= 238
 	# No pódio, o nome de quem venceu a noite ocupa o topo.
 	var teto := 68.0 if no_podio else 4.0
+	if is_instance_valid(_faixas) and not _faixas.is_queued_for_deletion():
+		teto = _faixas.get_global_rect().end.y + 4
 	var postas: Array[Rect2] = []
 	for f in fs:
 		var alvo := mesa.acima_de(f.get_meta("id")) - Vector2(f.size.x / 2, f.size.y)
 		var r := Rect2(Vector2(clampf(alvo.x, comeco, maxf(comeco, fim - f.size.x)), alvo.y), f.size)
-		# Se já tem uma plaquinha ali, sobe até achar espaço. Sem espaço em cima, vai para o lado.
+		# Se já tem uma plaquinha ali, sobe até achar espaço. Sem espaço em cima, vai para o lado ou desce.
+		var desce := false
 		for vez in fs.size():
 			for q in postas:
 				if r.grow(1).intersects(q):
-					if q.position.y - r.size.y - 3 >= teto:
+					if desce:
+						r.position.y = q.end.y + 3
+					elif q.position.y - r.size.y - 3 >= teto:
 						r.position.y = q.position.y - r.size.y - 3
 					else:
 						r.position = Vector2(q.end.x + 3, maxf(teto, r.position.y))
+						# Nem do lado cabe: desce para baixo da outra.
+						if r.end.x > fim:
+							desce = true
+							r.position = Vector2(maxf(comeco, fim - r.size.x), q.end.y + 3)
 		r.position.y = maxf(teto, r.position.y)
 		postas.append(r)
 		f.position = r.position
@@ -1044,6 +1089,24 @@ func _tela_lobby(m: Control) -> void:
 	for x in [cartas, ajustes]:
 		_apertar(x)
 		par.add_child(x)
+	if estado.config.get("plateia", true) and not da_plateia.is_empty():
+		if retrato:
+			cartas.text = "Cartas (%d)" % _total_minhas()
+			var chamar := _botao_plateia()
+			_apertar(chamar)
+			par.add_child(chamar)
+			par.move_child(chamar, 1)
+		else:
+			var q := _linha(12)
+			q.add_child(QrCode.new(da_plateia.qr, 124))
+			var lado := _coluna(6)
+			lado.size_flags_vertical = SIZE_SHRINK_CENTER
+			lado.add_child(_texto("Quem aponta a câmera assiste, vota e joga tomate.", 15, APAGADO))
+			var chamar := _botao_plateia()
+			_apertar(chamar)
+			lado.add_child(chamar)
+			q.add_child(lado)
+			a.add_child(q)
 	b.add_child(par)
 	b.add_child(_texto("Cartas de vocês, que entram em qualquer baralho. Perguntas: %d. Respostas: %d." % [estado.nossas.perguntas, estado.nossas.respostas], 15, APAGADO))
 	b.add_child(_opcoes("Baralho", estado.baralhos.map(func(x: Dictionary) -> Array: return [x.id, x.nome]), estado.config.baralho, "baralho", dono, 3 if retrato else 2))
@@ -1093,6 +1156,7 @@ func _tela_ajustes(m: Control) -> void:
 	var f := _folha(10)
 	a.add_child(f[0])
 	f[1].add_child(_opcoes("Cenário", [["circo", "Circo"], ["boteco", "Boteco"], ["capela", "Capela"]], estado.config.get("cenario", "circo"), "cenario", dono))
+	f[1].add_child(_opcoes("Plateia", [[true, "Aberta"], [false, "Fechada"]], estado.config.get("plateia", true), "plateia", dono))
 	f[1].add_child(_opcoes("Pontos para vencer", [[3, "3"], [5, "5"], [7, "7"], [10, "10"]], int(estado.config.meta), "meta", dono))
 	f[1].add_child(_opcoes("Segundos por jogada", estado.tempos.map(func(t: float) -> Array: return [int(t), str(int(t))]), int(estado.config.tempo), "tempo", dono))
 	f[1].add_child(_texto("Com mais de 4 respostas na mesa, quem julga ganha 3 segundos por resposta a mais.", 15, APAGADO))
@@ -1171,6 +1235,95 @@ func _opcoes(titulo: String, itens: Array, atual: Variant, chave: String, ativo:
 		l.add_child(b)
 	v.add_child(l)
 	return v
+
+
+# --- Plateia ----------------------------------------------------------------
+
+func _sentar_plateia(m: Dictionary) -> void:
+	plateia = m
+	mesa.arquibancada.sentar(m.gente)
+	if m.gente.is_empty():
+		mesa.arquibancada.limpar()
+
+
+func _botao_plateia() -> Button:
+	var n := int(plateia.total)
+	return _botao("Plateia (%d)" % n if n > 0 else "Plateia", _abrir_plateia, false)
+
+
+## O QR code grande, para mostrar na TV, na live ou para quem está do lado.
+func _abrir_plateia() -> void:
+	var fundo := ColorRect.new()
+	fundo.color = Color(Teatro.FUNDO, 0.88)
+	fundo.set_anchors_preset(PRESET_FULL_RECT)
+	var meio := CenterContainer.new()
+	meio.set_anchors_preset(PRESET_FULL_RECT)
+	meio.mouse_filter = MOUSE_FILTER_IGNORE
+	fundo.add_child(meio)
+	var f := _folha(12)
+	f[0].custom_minimum_size.x = 370 if retrato else 440
+	meio.add_child(f[0])
+	var v: VBoxContainer = f[1]
+	v.add_child(_texto("Chama a plateia", 32, TINTA, true))
+	v.add_child(_texto("Quem aponta a câmera assiste pelo celular, sem instalar nada e de graça. Vota na próxima regra, escolhe a favorita e joga tomate.", 17))
+	v.add_child(QrCode.new(da_plateia.qr, 300))
+	var endereco := _texto(str(da_plateia.url).trim_prefix("https://").trim_prefix("http://"), 18, APAGADO)
+	endereco.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	endereco.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	v.add_child(endereco)
+	var l := _linha()
+	l.add_child(_botao("Fechar", fundo.queue_free, false))
+	var copiar := _botao("Copiar link", func() -> void:
+		DisplayServer.clipboard_set(da_plateia.url)
+		_avisar("Link da plateia copiado."))
+	copiar.size_flags_horizontal = SIZE_EXPAND_FILL
+	l.add_child(copiar)
+	v.add_child(l)
+	fundo.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseButton and e.pressed:
+			fundo.queue_free())
+	add_child(fundo)
+	move_child(aviso, -1)
+
+
+## As três regras que a plateia está votando, com os votos ao vivo.
+func _painel_urna() -> Control:
+	var p := PanelContainer.new()
+	p.mouse_filter = MOUSE_FILTER_IGNORE
+	p.add_theme_stylebox_override("panel", _caixa(PAPEL, 12, 8))
+	var v := _coluna(1)
+	v.mouse_filter = MOUSE_FILTER_IGNORE
+	p.add_child(v)
+	v.add_child(_texto("A plateia escolhe a próxima regra" if estado.restaUrna > 0 else "A plateia escolheu", 14, BRASA))
+	# No celular as três ficam lado a lado, para não tapar os bonecos.
+	var lugar: Control = v
+	if retrato:
+		lugar = _linha(6)
+		v.add_child(lugar)
+	for i in estado.urna.size():
+		var l: BoxContainer = _coluna(-4) if retrato else _linha(8)
+		l.mouse_filter = MOUSE_FILTER_IGNORE
+		var nome := _texto(estado.urna[i].nome, 13 if retrato else 17, TINTA, true)
+		nome.size_flags_horizontal = SIZE_EXPAND_FILL
+		nome.autowrap_mode = TextServer.AUTOWRAP_OFF
+		var n := _texto("0", 19, TINTA, true)
+		n.autowrap_mode = TextServer.AUTOWRAP_OFF
+		if retrato:
+			nome.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		n.add_to_group("votos")
+		n.set_meta("i", i)
+		l.add_child(nome)
+		l.add_child(n)
+		lugar.add_child(l)
+	_contar_urna.call_deferred()
+	return p
+
+
+func _contar_urna() -> void:
+	for n in get_tree().get_nodes_in_group("votos"):
+		if n.get_meta("i") < _urna.size():
+			n.text = str(int(_urna[n.get_meta("i")]))
 
 
 func _copiar_convite() -> void:
@@ -1336,7 +1489,7 @@ func _tela_jogo(m: Control) -> void:
 			var v := _coluna(0)
 			v.size_flags_horizontal = SIZE_SHRINK_CENTER
 			v.mouse_filter = MOUSE_FILTER_PASS
-			v.add_child(_carta_viva("j%d-%d" % [int(estado.rodada), i], g.cartas, tam, acesa, _marcar.bind(i) if pode else Callable(), "", i if revela else -1))
+			v.add_child(_carta_viva("j%d-%d" % [int(estado.rodada), i], g.cartas, tam, acesa, _marcar.bind(i) if pode else Callable(), "Plateia +1" if g.get("favorita", false) else "", i if revela else -1))
 			var legenda: String = "Tua carta" if minha else g.get("autor", "")
 			if g.has("votos"):
 				legenda += " · %d %s" % [int(g.votos), "voto" if int(g.votos) == 1 else "votos"]
@@ -1382,6 +1535,15 @@ func _tela_jogo(m: Control) -> void:
 		avisos.custom_minimum_size.x = 330
 		avisos.size_flags_horizontal = SIZE_SHRINK_BEGIN
 		topo.add_child(_vao())
+	if not estado.get("urna", []).is_empty():
+		var urna := _painel_urna()
+		if retrato:
+			avisos.add_child(urna)
+			_faixas = avisos
+		else:
+			urna.custom_minimum_size.x = 224
+			urna.size_flags_vertical = SIZE_SHRINK_BEGIN
+			topo.add_child(urna)
 	pilha.add_child(topo)
 	pilha.add_child(_vao())
 
@@ -1408,6 +1570,8 @@ func _tela_jogo(m: Control) -> void:
 		acoes = _linha(10)
 	acoes.add_child(sair)
 	var acao: Button
+	if not retrato and estado.config.get("plateia", true) and not da_plateia.is_empty():
+		acoes.add_child(_botao_plateia())
 	if fase == "passando" and not pronto:
 		acao = _botao("Passar carta", _confirmar, true, selecao.size() == 1)
 	elif fase == "votando" and not pronto:
@@ -1417,7 +1581,8 @@ func _tela_jogo(m: Control) -> void:
 	elif fase == "julgando" and juiz:
 		acao = _botao("Essa venceu", _confirmar, true, selecao.size() == 1)
 	elif fase == "resultado" and (juiz or dono):
-		acao = _botao("Próxima rodada", func() -> void: rede.enviar({"t": "proxima"}))
+		var votando: bool = estado.get("restaUrna", 0) > 0
+		acao = _botao("Plateia votando" if votando else "Próxima rodada", func() -> void: rede.enviar({"t": "proxima"}), true, not votando)
 	elif fase == "fim" and dono:
 		acao = _botao("Jogar de novo", func() -> void: rede.enviar({"t": "denovo"}))
 	if acao:

@@ -62,6 +62,7 @@ var _vencedor: Variant = null
 var _sol: DirectionalLight3D
 var _plateia: Array[MultiMesh] = []
 var _petalas: CPUParticles3D
+var arquibancada: Arquibancada
 var _letreiro: Node3D
 var _malha_carta: ArrayMesh
 var _verso: ShaderMaterial
@@ -380,6 +381,7 @@ func _arquibancada() -> void:
 	const ARCO := deg_to_rad(236.0)
 	_gente = _material(PLATEIA, {"cor": Color("6d4663"), "gente": 1.0})
 	var lugares := [[], [], [], []]
+	var melhores := []
 	var sorte := RandomNumberGenerator.new()
 	sorte.seed = 7
 	for f in FILAS:
@@ -393,7 +395,10 @@ func _arquibancada() -> void:
 			var a := -PI / 2 + ARCO * ((i + 0.5 + sorte.randf_range(-0.16, 0.16) + 0.5 * (f % 2)) / (n + 0.5) - 0.5)
 			var onde := Vector3(cos(a) * r, y - sorte.randf_range(0.0, 0.07), sin(a) * r)
 			var base := Basis.looking_at(Vector3(-onde.x, 0, -onde.z)).rotated(Vector3.UP, sorte.randf_range(-0.3, 0.3))
-			lugares[sorte.randi() % 4].append(Transform3D(base.scaled(Vector3.ONE * sorte.randf_range(0.88, 1.08)), onde))
+			var molde := sorte.randi() % 4
+			lugares[molde].append(Transform3D(base.scaled(Vector3.ONE * sorte.randf_range(0.88, 1.08)), onde))
+			# Nota baixa é lugar bom: perto do meio e numa fila que as cabeças da mesa não tapam.
+			melhores.append({"molde": molde, "i": lugares[molde].size() - 1, "t": lugares[molde][-1], "nota": absf(a + PI / 2) + [0.6, 0.0, 0.0, 0.2, 0.5, 0.8][f]})
 	for v in 4:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -405,6 +410,12 @@ func _arquibancada() -> void:
 			mm.set_instance_custom_data(i, Color(sorte.randf(), sorte.randf(), sorte.randf(), 0))
 		_plateia.append(mm)
 		_multidao(mm, _gente)
+	for l in melhores:
+		l.malha = _plateia[l.molde]
+	arquibancada = Arquibancada.new()
+	arquibancada.fonte = fonte_letreiro
+	add_child(arquibancada)
+	arquibancada.montar(VULTOS, melhores)
 
 
 func _multidao(mm: MultiMesh, material: Material, pai: Node = self) -> void:
@@ -803,6 +814,42 @@ func _tremer() -> void:
 	var t := create_tween()
 	t.tween_property(_objetos, "position:y", 0.022, 0.05).set_ease(Tween.EASE_OUT)
 	t.tween_property(_objetos, "position:y", 0.0, 0.10).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+
+
+# --- Plateia ----------------------------------------------------------------
+
+## lista: [[lugar, tipo, id de quem leva o tomate ou a flor], ...]
+func reagir(lista: Array) -> void:
+	for r in lista:
+		var tipo: String = r[1]
+		# Espalha no tempo o que chegou junto.
+		await get_tree().create_timer(randf() * 0.18).timeout
+		if tipo in ["tomate", "flor"]:
+			_atirar(int(r[0]), tipo, r[2])
+		else:
+			arquibancada.falar(int(r[0]), tipo)
+			if tipo == "aplauso":
+				_festa = maxf(_festa, 0.35)
+
+
+func _atirar(lugar: int, tipo: String, alvo: Variant) -> void:
+	var id: int = -1 if alvo == null else int(alvo)
+	var solto := Vector3(randf_range(-0.10, 0.10), 0, randf_range(-0.05, 0.05))
+	if _pessoas.has(id) and not _pessoas[id].fora and (_no_podio or tipo == "tomate" and randf() < 0.55):
+		# Na cara ou no peito, do lado que a câmera vê.
+		var b: Boneco = _pessoas[id].no
+		var frente := (camera.global_position - b.global_position) * Vector3(1, 0, 1)
+		var onde: Vector3 = b.global_position + Vector3(0, randf_range(0.72, 1.02), 0) + solto + frente.normalized() * 0.27
+		if tipo == "flor":
+			onde = b.global_position + Vector3(0, 0.02, 0) + solto * 3.0 + frente.normalized() * 0.5
+		arquibancada.jogar(lugar, tipo, onde, frente.normalized(), b, func() -> void:
+			if tipo == "tomate" and _pessoas.has(id):
+				_pessoas[id].no.tocar("perdeu"))
+	elif not _no_podio:
+		# Na toalha, na frente da pessoa. A de quem joga é a beirada perto da câmera.
+		var angulo: float = _pessoas[id].angulo if _pessoas.has(id) else 0.0
+		var onde := _borda(angulo, -0.30) + solto + Vector3(0, TAMPO + 0.02, 0)
+		arquibancada.jogar(lugar, tipo, onde, Vector3.UP, null, _tremer if tipo == "tomate" else Callable())
 
 
 # --- Roleta -----------------------------------------------------------------
