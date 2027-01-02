@@ -12,9 +12,11 @@ import { BARALHOS } from './baralhos.js';
 import { LUGARES, entender } from './plateia.js';
 import { Twitch, limparCanal } from './twitch.js';
 import { criarVoz } from './voz.js';
+import { criarPorteiro } from './convite.js';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ogg': 'audio/ogg' };
+export const COMPRIMIDOS = ['.png', '.scn', '.webp', '.woff2', '.ogg', '.br']; // não ganham nada com outra compressão
 const LETRAS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const MAX_SALAS = 300;
 const MAX_IMAGEM = 150 * 1024;
@@ -34,17 +36,21 @@ function medirJpeg(b) {
 }
 
 // Os arquivos ficam em memória, já comprimidos: o wasm cai de ~32 MB para menos de 10.
+// Na imagem do Docker eles já vêm em .br (comprimir.js); fora dela, o servidor faz o gzip ao ligar.
 function carregarArquivos(pasta) {
   const mapa = new Map();
   if (!fs.existsSync(pasta)) return mapa;
   for (const local of fs.readdirSync(pasta, { recursive: true })) {
     const nome = local.split(path.sep).join('/');
     const ext = path.extname(nome);
-    if (nome.endsWith('.import') || !fs.statSync(path.join(pasta, nome)).isFile()) continue;
+    if (nome.endsWith('.import') || ext === '.br' || !fs.statSync(path.join(pasta, nome)).isFile()) continue;
     const corpo = fs.readFileSync(path.join(pasta, nome));
+    const br = path.join(pasta, nome + '.br');
+    const pronto = fs.existsSync(br) ? fs.readFileSync(br) : null;
     mapa.set('/' + nome, {
       corpo,
-      gzip: ['.png', '.scn', '.webp', '.woff2', '.ogg'].includes(ext) ? null : zlib.gzipSync(corpo, { level: 6 }),
+      br: pronto,
+      gzip: pronto || COMPRIMIDOS.includes(ext) ? null : zlib.gzipSync(corpo, { level: 6 }),
       tipo: TIPOS[ext] ?? 'application/octet-stream',
       etag: `"${createHash('sha256').update(corpo).digest('hex').slice(0, 20)}"`,
     });
@@ -52,7 +58,8 @@ function carregarArquivos(pasta) {
   return mapa;
 }
 
-export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, tempoRevelar, pausaRobo, folga = 1_000, tempoSubir = 120_000, twitch = new Twitch(), pasta = path.join(AQUI, 'public'), arquivoFama = null, pastaGuardados = null } = {}) {
+export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, tempoRevelar, pausaRobo, folga = 1_000, tempoSubir = 120_000, twitch = new Twitch(), pasta = path.join(AQUI, 'public'), arquivoFama = null, pastaGuardados = null, convite } = {}) {
+  const porteiro = criarPorteiro(convite);
   const guardados = new Guardados(pastaGuardados);
   const fama = new Fama(arquivoFama);
   const arquivos = carregarArquivos(pasta);
@@ -104,6 +111,8 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
 
   const servidor = http.createServer((req, res) => {
     const rota = req.url.split('?')[0];
+    if (rota === '/saude') return res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
+    if (porteiro?.barrar(req, res)) return;
     if (rota === '/imagens' && req.method === 'POST') return receberImagem(req, res, imagemDaSala(req));
     const [, baralho, foto] = rota.match(/^\/guardados\/([A-Z]{8})(?:\/([0-9a-f]{64})\.jpg)?$/) ?? [];
     if (baralho && !foto && req.method === 'POST') return receberImagem(req, res, () => (corpo) => guardados.guardarImagem(baralho, req.headers['x-chave'], corpo));
@@ -112,16 +121,18 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     if (imagem && req.method === 'GET') {
       return res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': imagem.length, 'cache-control': 'private, max-age=86400, immutable', 'x-content-type-options': 'nosniff' }).end(imagem);
     }
-    if (rota === '/saude') return res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
     // Endereço curto da tela de palco, para digitar na TV.
     const [, tv] = rota.match(/^\/tv\/([A-Za-z]{4})\/?$/) ?? [];
     if (tv) return res.writeHead(302, { location: `/?palco=${tv.toUpperCase()}` }).end();
     const a = arquivos.get(rota === '/' ? '/index.html' : rota);
     if (!a || !['GET', 'HEAD'].includes(req.method)) return res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Não achei.');
-    const cab = { 'content-type': a.tipo, etag: a.etag, 'cache-control': 'no-cache', vary: 'accept-encoding', 'x-content-type-options': 'nosniff' };
-    if (req.headers['if-none-match'] === a.etag) return res.writeHead(304, cab).end();
+    const cab = { 'content-type': a.tipo, etag: a.etag, 'cache-control': 'private, no-cache', vary: 'accept-encoding', 'x-content-type-options': 'nosniff' };
+    // Quem fica na frente do servidor pode marcar a etiqueta como fraca (W/).
+    if (req.headers['if-none-match']?.replace(/^W\//, '') === a.etag) return res.writeHead(304, cab).end();
     let corpo = a.corpo;
-    if (a.gzip && /\bgzip\b/.test(req.headers['accept-encoding'] ?? '')) { corpo = a.gzip; cab['content-encoding'] = 'gzip'; }
+    const aceita = req.headers['accept-encoding'] ?? '';
+    if (a.br && /\bbr\b/.test(aceita)) { corpo = a.br; cab['content-encoding'] = 'br'; }
+    else if (a.gzip && /\bgzip\b/.test(aceita)) { corpo = a.gzip; cab['content-encoding'] = 'gzip'; }
     cab['content-length'] = corpo.length;
     res.writeHead(200, cab).end(req.method === 'HEAD' ? undefined : corpo);
   });
@@ -137,7 +148,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
   });
   servidor.on('upgrade', (req, socket, cabeca) => {
     const qual = { '/ws': wss, '/voz': voz }[req.url.split('?')[0]];
-    if (!qual) return socket.destroy();
+    if (!qual || (porteiro && !porteiro.conhece(req))) return socket.destroy();
     qual.handleUpgrade(req, socket, cabeca, (ws) => qual.emit('connection', ws, req));
   });
   const enviar = (ws, msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
@@ -529,7 +540,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const porta = Number(process.env.PORT) || 3000;
   const dados = process.env.DADOS || path.join(AQUI, 'dados');
-  const s = criarServidor({ arquivoFama: path.join(dados, 'fama.json'), pastaGuardados: path.join(dados, 'baralhos'), twitch: new Twitch({ id: process.env.TWITCH_CLIENT_ID, pasta: path.join(dados, 'twitch') }) });
+  const s = criarServidor({ convite: process.env.CONVITE, arquivoFama: path.join(dados, 'fama.json'), pastaGuardados: path.join(dados, 'baralhos'), twitch: new Twitch({ id: process.env.TWITCH_CLIENT_ID, pasta: path.join(dados, 'twitch') }) });
   s.listen(porta, () => console.log(`Velório de Domingo na porta ${porta}`));
   for (const sinal of ['SIGTERM', 'SIGINT']) process.on(sinal, () => { s.encerrar(); setTimeout(() => process.exit(0), 500).unref(); });
 }

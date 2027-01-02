@@ -6,6 +6,7 @@ RUN npm ci --omit=dev
 COPY servidor/*.js ./
 COPY servidor/baralhos ./baralhos
 COPY servidor/public ./public
+RUN node comprimir.js public
 RUN mkdir dados && chown node:node dados
 VOLUME /app/dados
 USER node

@@ -1,0 +1,12 @@
+# Jogo no ar de graça no Render. Passo a passo e limites no LEIA-ME.md.
+services:
+  - type: web
+    runtime: docker
+    name: velorio-de-domingo
+    plan: free
+    region: virginia
+    healthCheckPath: /saude
+    autoDeployTrigger: "off" # publicar derruba as partidas abertas
+    envVars:
+      - key: CONVITE # a senha de quem pode entrar: o Render pergunta, e ela não fica no repositório
+        sync: false
