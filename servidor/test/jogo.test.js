@@ -14,6 +14,7 @@ const baralho = BARALHOS[0]; // o que a sala usa se ninguém mexer
 // Sem regra informada, as rodadas são normais: a roleta tem os testes dela.
 const montar = (n, regra = null) => {
   const s = new Sala('TEST', BARALHOS);
+  s.config.revelar = false; // as respostas uma por vez têm teste próprio
   s.sortearRegra = () => regra;
   for (let i = 0; i < n; i++) s.entrar('J' + i);
   return s;
@@ -349,7 +350,7 @@ test('regras de cartas: mãos trocadas, mão nova, às cegas, carta a mais, sem 
 });
 
 test('pela rede: criar, entrar, jogar até o fim e reconectar', { timeout: 20_000 }, async () => {
-  const srv = criarServidor({ pausaResultado: 20, tolerancia: 200, pasta: 'nao-existe' });
+  const srv = criarServidor({ tempoRevelar: 5, pausaResultado: 20, tolerancia: 200, pasta: 'nao-existe' });
   await new Promise((r) => srv.listen(0, r));
   const url = `ws://127.0.0.1:${srv.address().port}/ws`;
   const bot = (abertura) => new Promise((ok, erro) => {
@@ -394,7 +395,7 @@ test('pela rede: criar, entrar, jogar até o fim e reconectar', { timeout: 20_00
 });
 
 test('pela rede: ninguém joga e o relógio leva a partida até o fim', { timeout: 20_000 }, async () => {
-  const srv = criarServidor({ pausaResultado: 5, tempoJogada: 10, tempoRoleta: 0, folga: 0, pasta: 'nao-existe' });
+  const srv = criarServidor({ tempoRevelar: 5, pausaResultado: 5, tempoJogada: 10, tempoRoleta: 0, folga: 0, pasta: 'nao-existe' });
   await new Promise((r) => srv.listen(0, r));
   const url = `ws://127.0.0.1:${srv.address().port}/ws`;
   const abrir = (abertura, reagir) => {
@@ -411,7 +412,7 @@ test('pela rede: ninguém joga e o relógio leva a partida até o fim', { timeou
 });
 
 test('pela rede: enviar e baixar imagem', async () => {
-  const srv = criarServidor({ pasta: 'nao-existe' });
+  const srv = criarServidor({ tempoRevelar: 5, pasta: 'nao-existe' });
   await new Promise((r) => srv.listen(0, r));
   const base = `127.0.0.1:${srv.address().port}`;
   const ws = new WebSocket(`ws://${base}/ws`);
@@ -569,7 +570,7 @@ test('robôs: completam a mesa, dão lugar a gente, nunca viram donos e não dã
 });
 
 test('pela rede: uma pessoa e dois robôs jogam até o fim', { timeout: 20_000 }, async () => {
-  const srv = criarServidor({ pausaResultado: 5, tempoRoleta: 0, pausaRobo: 1, pasta: 'nao-existe' });
+  const srv = criarServidor({ tempoRevelar: 5, pausaResultado: 5, tempoRoleta: 0, pausaRobo: 1, pasta: 'nao-existe' });
   await new Promise((r) => srv.listen(0, r));
   const ws = new WebSocket(`ws://127.0.0.1:${srv.address().port}/ws`);
   const mandar = (m) => ws.send(JSON.stringify(m));
@@ -597,6 +598,7 @@ test('pela rede: uma pessoa e dois robôs jogam até o fim', { timeout: 20_000 }
 
 test('bonecos: cada um com o seu, e a troca só vale antes de começar', () => {
   const s = new Sala('TEST', BARALHOS);
+  s.config.revelar = false; // as respostas uma por vez têm teste próprio
   s.entrar('Ana', 5);
   s.entrar('Beto', 5);
   s.entrar('Caio', 'inválida');
@@ -617,7 +619,7 @@ test('cada boneco tem o seu arquivo para o navegador baixar', async () => {
   fs.cpSync(new URL('../public/bonecos', import.meta.url), path.join(pasta, 'bonecos'), { recursive: true });
   const nomes = fs.readdirSync(path.join(pasta, 'bonecos'));
   assert.equal(nomes.length, FIGURAS + 5, 'os bonecos, mais a roleta, a roda, o pódio, o bar e o altar');
-  const srv = criarServidor({ pasta });
+  const srv = criarServidor({ tempoRevelar: 5, pasta });
   await new Promise((ok) => srv.listen(0, ok));
   try {
     const r = await fetch(`http://127.0.0.1:${srv.address().port}/bonecos/${nomes[0]}`);
@@ -660,4 +662,68 @@ test('cenário: quem criou a sala escolhe, e só entre os que existem', () => {
   assert.throws(() => s.configurar(2, { cenario: 'boteco' }));
   s.iniciar(1);
   assert.throws(() => s.configurar(1, { cenario: 'boteco' }));
+});
+
+test('as respostas aparecem uma por vez, e só quem julga passa para a próxima', () => {
+  const s = montar(4);
+  s.config.revelar = true;
+  s.sortearRegra = () => null;
+  s.iniciar(1);
+  for (const j of s.jogadores) if (j.id !== s.juiz) s.jogar(j.id, j.mao.slice(0, s.quantas()).map((c) => c.id));
+  assert.equal(s.fase, 'revelando');
+  const visto = () => s.estadoPara(s.juiz);
+  assert.equal(visto().jogadas.length, 1);
+  assert.equal(visto().respostas, 3);
+  assert.ok(!('autor' in visto().jogadas[0]));
+  assert.ok(visto().resta >= 2_000);
+  assert.throws(() => s.escolher(s.juiz, 0), /hora de escolher/);
+  const outro = s.jogadores.find((j) => j.id !== s.juiz).id;
+  assert.throws(() => s.mostrarProxima(outro), /juiz/);
+  assert.equal(s.roboDaVez(), undefined);
+  s.mostrarProxima(s.juiz);
+  assert.equal(visto().jogadas.length, 2);
+  s.esgotar(); // o relógio também passa
+  assert.equal(visto().jogadas.length, 3);
+  // Quem já apareceu e sai não esconde uma carta nova nem pula outra.
+  s.sair(s.ordem[0]);
+  assert.equal(visto().jogadas.length, 2);
+  assert.equal(s.fase, 'revelando');
+  s.mostrarProxima(s.juiz);
+  assert.equal(s.fase, 'julgando');
+  assert.equal(visto().jogadas.length, 2);
+  s.escolher(s.juiz, 1);
+  assert.equal(s.fase, 'resultado');
+});
+
+test('sem juiz, quem criou a sala passa as respostas; "Deus decide" só sorteia no fim', () => {
+  const s = montar(3);
+  s.config.revelar = true;
+  s.sortearRegra = () => 'sorteio';
+  s.iniciar(1);
+  for (const j of s.jogadores) s.jogar(j.id, j.mao.slice(0, s.quantas()).map((c) => c.id));
+  assert.equal(s.fase, 'revelando');
+  s.mostrarProxima(1); s.mostrarProxima(1);
+  assert.equal(s.vencedores.length, 0);
+  s.mostrarProxima(1);
+  assert.equal(s.vencedores.length, 1);
+});
+
+test('o sino do juiz tira tempo de quem falta, com limite', () => {
+  const s = montar(4);
+  s.sortearRegra = () => null;
+  s.iniciar(1);
+  const [a, b, c] = s.jogadores.filter((j) => j.id !== s.juiz);
+  assert.throws(() => s.tocarSino(a.id), /juiz/);
+  s.jogar(a.id, a.mao.slice(0, s.quantas()).map((x) => x.id));
+  const antes = s.prazo;
+  assert.deepEqual(s.tocarSino(s.juiz).sort(), [b.id, c.id].sort());
+  assert.ok(s.prazo <= antes - 1_000);
+  assert.deepEqual(s.tocarSino(s.juiz), []); // depressa demais
+  for (let i = 0; i < 9; i++) { s.bateu = 0; s.tocarSino(s.juiz); }
+  assert.equal(s.estadoPara(1).sinos, 0);
+  assert.ok(s.prazo >= antes - 5_000);
+  s.batidas = 0; s.bateu = 0; s.prazo = Date.now() + 3_000;
+  const curto = s.prazo;
+  s.tocarSino(s.juiz);
+  assert.equal(s.prazo, curto); // perto do fim ele faz barulho, mas não tira mais nada
 });

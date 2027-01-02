@@ -60,7 +60,7 @@ function convite(origem, codigo) {
   return { url, qr: Array.from({ length: n }, (_, y) => Array.from({ length: n }, (_, x) => (qr.isDark(y, x) ? 1 : 0)).join('')) };
 }
 
-export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, pausaRobo, folga = 1_000, toleranciaPlateia = 60_000, tempoSubir = 120_000, paginas = path.join(AQUI, 'plateia'), pasta = path.join(AQUI, 'public'), arquivoFama = null } = {}) {
+export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, tempoRevelar, pausaRobo, folga = 1_000, toleranciaPlateia = 60_000, tempoSubir = 120_000, paginas = path.join(AQUI, 'plateia'), pasta = path.join(AQUI, 'public'), arquivoFama = null } = {}) {
   const fama = new Fama(arquivoFama);
   const arquivos = carregarArquivos(pasta);
   const daPlateia = carregarArquivos(paginas);
@@ -132,7 +132,9 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
   const enviar = (ws, msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
 
   function difundir(sala) {
-    for (const [id, ws] of sala.conexoes) if (sala.achar(id)) enviar(ws, sala.estadoPara(id));
+    // Com a tela de palco aberta, o som sai dela e os celulares da mesa ficam quietos.
+    const telao = sala.teloes.size > 0;
+    for (const [id, ws] of sala.conexoes) if (sala.achar(id)) enviar(ws, { ...sala.estadoPara(id), telao });
     for (const ws of sala.teloes) enviar(ws, sala.estadoPara());
     mostrarPalco(sala);
     clearTimeout(sala.relogio);
@@ -145,7 +147,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
       sala.relogio = setTimeout(() => { sala.proxima(); difundir(sala); }, Math.max(0, sala.fimDaPausa - Date.now())).unref();
     } else if (sala.emRodada() && sala.conexoes.size) {
       // A folga deixa chegar a jogada que o cliente manda quando o relógio dele zera.
-      sala.relogio = setTimeout(() => { sala.esgotar(); difundir(sala); }, Math.max(0, sala.prazo + folga - Date.now())).unref();
+      sala.relogio = setTimeout(() => { sala.esgotar(); difundir(sala); }, Math.max(0, sala.prazo + (sala.fase === 'revelando' ? 0 : folga) - Date.now())).unref();
     }
     chamarRobo(sala);
     clearTimeout(sala.faxina);
@@ -179,7 +181,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
   // Em quem o tomate e a flor caem: quem venceu, quem julga, ou alguém da mesa.
   function alvo(sala) {
     if (sala.vencedores.length) return sala.vencedores[randomInt(sala.vencedores.length)];
-    if (sala.fase === 'julgando') return sala.juiz;
+    if (['revelando', 'julgando'].includes(sala.fase)) return sala.juiz;
     return sala.jogadores[randomInt(sala.jogadores.length)]?.id ?? null;
   }
 
@@ -241,7 +243,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     sala.teloes.add(ws);
     enviar(ws, { t: 'telao', codigo: sala.codigo, plateia: convite(ws.origem, sala.codigo) });
     enviar(ws, arquibancada(sala));
-    enviar(ws, sala.estadoPara());
+    difundir(sala);
     enviar(ws, urna(sala));
   }
 
@@ -305,6 +307,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     sala.resumos = {};
     if (tempoJogada !== undefined) sala.tempoJogada = tempoJogada;
     if (tempoRoleta !== undefined) sala.tempoRoleta = tempoRoleta;
+    if (tempoRevelar !== undefined) sala.tempoRevelar = tempoRevelar;
     salas.set(codigo, sala);
     return sala;
   }
@@ -376,6 +379,13 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
       case 'jogar': sala.jogar(id, m.ids); break;
       case 'passar': sala.passar(id, m.id); break;
       case 'votar': sala.votar(id, m.indice); break;
+      case 'mostrar': sala.mostrarProxima(id); break;
+      case 'sino': {
+        const para = sala.tocarSino(id);
+        if (!para.length) return;
+        paraMesa(sala, { t: 'sino', de: id, para });
+        break;
+      }
       case 'escolher': sala.escolher(id, m.indice); break;
       case 'proxima': sala.proxima(id); break;
       case 'denovo': sala.denovo(id); break;
@@ -393,7 +403,9 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     ws.fichas = 30;
     ws.on('pong', () => { ws.vivo = true; });
     ws.on('error', () => {});
-    ws.on('close', () => { soltar(ws, false); levantar(ws, false); ws.telao?.teloes.delete(ws); });
+    ws.on('close', () => { soltar(ws, false); levantar(ws, false);
+      if (ws.telao?.teloes.delete(ws) && salas.has(ws.telao.codigo)) difundir(ws.telao);
+    });
     ws.on('message', (dados) => {
       if (--ws.fichas < 0) return ws.close(1008, 'devagar');
       let m;

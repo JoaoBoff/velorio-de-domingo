@@ -15,6 +15,13 @@ export const MAX_IMAGENS_SALA = MAX_IMAGENS * MAX_JOGADORES;
 const ESPERA_IMAGENS = 15_000;
 export const TEMPOS = [15, 20, 30, 45]; // segundos para jogar, passar, votar ou julgar; quem cria a sala escolhe
 export const TEMPO_LEITURA = 3_000; // a mais para julgar ou votar, por resposta além da quarta
+export const TEMPO_REVELAR = 2_600; // cada resposta aparece sozinha por este tempo, mais o de ler o texto
+const TEMPO_LETRA = 45;
+const MAX_REVELAR = 7_000;
+export const TEMPO_SINO = 1_000; // quanto cada batida do sino tira do relógio
+const MIN_SINO = 5_000; // o sino nunca deixa menos que isso
+const MAX_SINO = 5; // batidas por rodada
+const ESPERA_SINO = 1_200;
 export const TEMPO_ROLETA = 7_000; // a rodada abre com a roleta na frente das cartas
 
 // Regras que a roleta sorteia, na ordem das fatias.
@@ -35,7 +42,7 @@ export const REGRAS = [
 ];
 const SEM_JUIZ = ['mesa', 'sorteio'];
 const NOMES_ROBOS = ['Tia Neide', 'Robson', 'Dona Marlene', 'Juninho', 'Seu Osvaldo', 'Creuza', 'Cleiton', 'Vó Dirce', 'Genival'];
-const EM_RODADA = ['passando', 'jogando', 'julgando', 'votando'];
+const EM_RODADA = ['passando', 'jogando', 'revelando', 'julgando', 'votando'];
 
 export class ErroDeJogo extends Error {}
 const falha = (msg) => { throw new ErroDeJogo(msg); };
@@ -83,7 +90,7 @@ export class Sala {
     this.fama = fama;
     this.jogadores = [];
     this.dono = null;
-    this.config = { cenario: CENARIOS[0], meta: 5, baralho: this.opcoes[0].id, tempo: 20, roleta: REGRAS.map((r) => r.id), plateia: true };
+    this.config = { cenario: CENARIOS[0], meta: 5, baralho: this.opcoes[0].id, tempo: 20, roleta: REGRAS.map((r) => r.id), plateia: true, revelar: true };
     this.plateia = new Plateia();
     this.proximoId = 1;
     this.imagens = new Map(); // hash -> bytes do JPEG
@@ -100,6 +107,9 @@ export class Sala {
     this.pergunta = null;
     this.jogadas = new Map();
     this.ordem = [];
+    this.mostradas = 0; // quantas respostas já apareceram
+    this.batidas = 0; // do sino, nesta rodada
+    this.bateu = 0;
     this.vencedores = []; // autores das jogadas escolhidas
     this.ganhos = new Map(); // pontos que cada um ganhou ou perdeu na rodada
     this.subiram = []; // cartas que subiram de nível na rodada
@@ -223,6 +233,7 @@ export class Sala {
     if (emJogo && this.jogadas.has(id)) {
       this.descarte.push(...this.jogadas.get(id));
       this.jogadas.delete(id);
+      if (this.ordem.includes(id) && this.ordem.indexOf(id) < this.mostradas && this.mostradas > 1) this.mostradas--;
       this.ordem = this.ordem.filter((x) => x !== id);
     }
     this.passadas.delete(id);
@@ -237,7 +248,8 @@ export class Sala {
       this.juiz = null;
       if (emJogo) return this.anular();
     } else if (indice <= this.indiceJuiz) this.indiceJuiz--;
-    if (['julgando', 'votando'].includes(this.fase) && this.ordem.length === 0) return this.anular();
+    if (['revelando', 'julgando', 'votando'].includes(this.fase) && this.ordem.length === 0) return this.anular();
+    this.mostradas = Math.min(this.mostradas, this.ordem.length);
     this.verificar();
   }
 
@@ -271,7 +283,7 @@ export class Sala {
     for (const hash of this.imagens.keys()) if (!usadas.has(hash)) this.imagens.delete(hash);
   }
 
-  configurar(id, { cenario, meta, baralho, tempo, roleta, plateia }) {
+  configurar(id, { cenario, meta, baralho, tempo, roleta, plateia, revelar }) {
     if (id !== this.dono) falha('Só quem criou a sala muda isso.');
     if (this.fase !== 'lobby') falha('Dá pra mudar só antes de começar.');
     if (CENARIOS.includes(cenario)) this.config.cenario = cenario;
@@ -279,6 +291,7 @@ export class Sala {
     if (this.opcoes.some((b) => b.id === baralho)) this.config.baralho = baralho;
     if (TEMPOS.includes(tempo)) this.config.tempo = tempo;
     if (typeof plateia === 'boolean') this.config.plateia = plateia;
+    if (typeof revelar === 'boolean') this.config.revelar = revelar;
     if (Array.isArray(roleta)) this.config.roleta = REGRAS.map((r) => r.id).filter((r) => roleta.includes(r));
   }
 
@@ -341,6 +354,8 @@ export class Sala {
     this.passadas = new Map();
     this.votos = new Map();
     this.ordem = [];
+    this.mostradas = 0;
+    this.batidas = 0;
     this.vencedores = []; // autores das jogadas escolhidas
     this.ganhos = new Map(); // pontos que cada um ganhou ou perdeu na rodada
     this.subiram = [];
@@ -370,7 +385,7 @@ export class Sala {
   }
 
   marcarPrazo(extra = 0) {
-    this.duracao = this.tempoJogada ?? this.config.tempo * 1000;
+    this.duracao = this.fase === 'revelando' ? this.tempoDeLer() : this.tempoJogada ?? this.config.tempo * 1000;
     // Com a mesa cheia há mais o que ler antes de escolher.
     if (['julgando', 'votando'].includes(this.fase)) this.duracao += TEMPO_LEITURA * Math.max(0, this.ordem.length - 4);
     this.prazo = Date.now() + this.duracao + extra;
@@ -439,6 +454,43 @@ export class Sala {
 
   julgar() {
     this.ordem = embaralhar([...this.jogadas.keys()]);
+    this.mostradas = this.ordem.length;
+    if (!this.config.revelar) return this.decidir();
+    this.fase = 'revelando';
+    this.mostradas = 1;
+    this.marcarPrazo();
+  }
+
+  // Quanto a resposta que acabou de aparecer fica sozinha na mesa: dá para ler e rir.
+  tempoDeLer() {
+    const cartas = this.jogadas.get(this.ordem[this.mostradas - 1]) ?? [];
+    const letras = cartas.reduce((n, c) => n + c.texto.length, 0);
+    const foto = cartas.some((c) => c.imagem) ? 1_500 : 0;
+    return this.tempoRevelar ?? Math.min(MAX_REVELAR, TEMPO_REVELAR + foto + letras * TEMPO_LETRA);
+  }
+
+  // Quem passa para a próxima: o juiz ou, sem juiz, quem criou a sala. Sem ninguém, o relógio passa.
+  mostrarProxima(id) {
+    if (this.fase !== 'revelando') return;
+    if (id !== undefined && id !== (this.juiz ?? this.dono)) falha('Quem passa as respostas é o juiz.');
+    if (this.mostradas >= this.ordem.length) return this.decidir();
+    this.mostradas++;
+    this.marcarPrazo();
+  }
+
+  // O juiz apressa quem falta. Devolve os ids de quem está sendo apressado.
+  tocarSino(id) {
+    if (id !== this.juiz || this.fase !== 'jogando') falha('O sino é do juiz, enquanto o pessoal escolhe.');
+    if (Date.now() < this.abertura || Date.now() - this.bateu < ESPERA_SINO || this.batidas >= MAX_SINO) return [];
+    const faltam = this.online().filter((j) => !this.pronto(j)).map((j) => j.id);
+    if (!faltam.length) return [];
+    this.batidas++;
+    this.bateu = Date.now();
+    this.prazo = Math.min(this.prazo, Math.max(Date.now() + MIN_SINO, this.prazo - TEMPO_SINO));
+    return faltam;
+  }
+
+  decidir() {
     this.fase = this.regra === 'mesa' ? 'votando' : 'julgando';
     this.marcarPrazo();
     if (this.fase === 'votando' && this.ordem.length === 1) this.apurar();
@@ -526,8 +578,8 @@ export class Sala {
 
   // A plateia escolhe a resposta preferida enquanto a mesa decide. Dá para trocar de voto.
   votarFavorita(pessoa, indice) {
-    if (!['julgando', 'votando'].includes(this.fase)) falha('Agora não é hora de votar.');
-    this.plateia.favoritas.set(pessoa, this.ordem[indice] ?? falha('Voto inválido.'));
+    if (!['revelando', 'julgando', 'votando'].includes(this.fase)) falha('Agora não é hora de votar.');
+    this.plateia.favoritas.set(pessoa, this.ordem.slice(0, this.mostradas)[indice] ?? falha('Voto inválido.'));
   }
 
   // O que a plateia vê: nada da mão de ninguém, e os autores só depois da escolha.
@@ -539,12 +591,13 @@ export class Sala {
       regra: REGRAS.find((r) => r.id === this.regra) ?? null, regraDaPlateia: this.regraDaPlateia,
       pergunta: this.pergunta, lacunas: this.quantas(),
       jogadores: this.jogadores.map((j) => ({ nome: j.nome, pontos: j.pontos, online: j.online, pronto: this.pronto(j), ganhou: this.ganhos.get(j.id) ?? 0 })),
-      jogadas: ['julgando', 'votando'].includes(this.fase) || revelado
-        ? this.ordem.filter((a) => this.jogadas.has(a)).map((a) => ({
+      jogadas: ['revelando', 'julgando', 'votando'].includes(this.fase) || revelado
+        ? this.ordem.filter((a) => this.jogadas.has(a)).slice(0, this.mostradas).map((a) => ({
             cartas: this.jogadas.get(a).map(({ texto, imagem }) => ({ texto, imagem })),
             ...(revelado && { autor: this.achar(a)?.nome ?? 'Quem saiu', venceu: this.vencedores.includes(a), favorita: this.favorita === a }),
           }))
         : [],
+      respostas: this.ordem.length,
       urna: this.plateia.regrasDaUrna(), restaUrna: this.plateia.espera(),
       resta: this.emRodada() ? Math.max(0, this.prazo - Date.now()) : 0, duracao: this.duracao,
       total: this.plateia.total,
@@ -555,6 +608,7 @@ export class Sala {
   esgotar() {
     if (!this.emRodada() || !this.online().length) return;
     const { fase } = this;
+    if (fase === 'revelando') return this.mostrarProxima();
     if (fase === 'julgando') return this.escolherPor(this.achar(this.juiz));
     for (const j of this.online()) {
       if (this.fase !== fase) return; // a última escolha já fez o jogo seguir
@@ -568,6 +622,7 @@ export class Sala {
 
   // Se a pessoa (ou o robô) ainda tem o que escolher nesta fase, e consegue.
   falta(j) {
+    if (this.fase === 'revelando') return false;
     if (this.fase === 'julgando') return j.id === this.juiz;
     return this.emRodada() && !this.pronto(j) && (this.fase !== 'jogando' || j.mao.length >= this.quantas());
   }
@@ -588,7 +643,7 @@ export class Sala {
 
   // Quanto o próximo robô espera para agir, em ms: a roleta termina e dá tempo de ler as respostas.
   pausaDoRobo() {
-    if (this.fase === 'julgando') return 3_000 + 1_000 * this.ordem.length;
+    if (this.fase === 'julgando') return this.config.revelar ? 4_000 : 3_000 + 1_000 * this.ordem.length;
     return Math.max(0, this.abertura - Date.now()) + 700 + randomInt(1_100);
   }
 
@@ -628,14 +683,15 @@ export class Sala {
       jogadores: this.jogadores.map((j) => ({ id: j.id, nome: j.nome, figura: j.figura, robo: !!j.robo, subindo: !!j.subindo, pontos: j.pontos, online: j.online, jogou: this.jogadas.has(j.id), pronto: this.pronto(j), ganhou: this.ganhos.get(j.id) ?? 0 })),
       regras: REGRAS, tempos: TEMPOS,
       roleta: REGRAS.filter((r) => this.config.roleta.includes(r.id)), regra: this.regra, regraDaPlateia: this.regraDaPlateia,
+      respostas: this.ordem.length,
       urna: this.plateia.regrasDaUrna(), restaUrna: this.plateia.espera(),
       pergunta: this.pergunta,
       subiram: this.subiram,
       melhores: this.fase === 'fim' ? this.melhores() : [],
       lacunas: this.quantas(),
       mao: this.regra === 'cegas' && this.fase === 'jogando' ? eu.mao.map(({ id }) => ({ id, texto: '', oculta: true })) : eu.mao.map(comNivel),
-      jogadas: ['julgando', 'votando'].includes(this.fase) || revelado
-        ? this.ordem.filter((a) => this.jogadas.has(a)).map((a) => ({
+      jogadas: ['revelando', 'julgando', 'votando'].includes(this.fase) || revelado
+        ? this.ordem.filter((a) => this.jogadas.has(a)).slice(0, this.mostradas).map((a) => ({
             cartas: this.jogadas.get(a).map(({ texto, imagem }) => comNivel({ texto, imagem })),
             ...((revelado || (id && this.regra === 'aberta')) && { autor: this.achar(a)?.nome ?? 'Quem saiu' }),
             ...(revelado && { venceu: this.vencedores.includes(a), favorita: this.favorita === a }),
@@ -644,6 +700,7 @@ export class Sala {
         : [],
       resta: this.emRodada() ? Math.max(0, this.prazo - Date.now()) : 0, // ms até acabar o tempo
       duracao: this.duracao,
+      sinos: MAX_SINO - this.batidas,
       minha: this.ordem.filter((a) => this.jogadas.has(a)).indexOf(id),
       vencedores: this.vencedores,
     };

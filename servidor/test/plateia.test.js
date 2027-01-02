@@ -8,6 +8,7 @@ import { BARALHOS } from '../baralhos.js';
 
 const montar = (n, regra = null) => {
   const s = new Sala('TEST', BARALHOS);
+  s.config.revelar = false; // as respostas uma por vez têm teste próprio
   s.sortearRegra = () => regra;
   for (let i = 0; i < n; i++) s.entrar('J' + i);
   return s;
@@ -91,7 +92,7 @@ test('plateia: cada pessoa reage uma vez de cada vez, e só com o que existe', (
 });
 
 test('pela rede: assistir, votar, jogar tomate, perder a conexão e ser posto para fora', { timeout: 10_000 }, async () => {
-  const srv = criarServidor({ toleranciaPlateia: 60, pausaRobo: 1, tempoRoleta: 0 });
+  const srv = criarServidor({ tempoRevelar: 5, toleranciaPlateia: 60, pausaRobo: 1, tempoRoleta: 0 });
   await new Promise((r) => srv.listen(0, r));
   const base = `127.0.0.1:${srv.address().port}`;
   const abrir = async (m, origin) => {
@@ -133,7 +134,7 @@ test('pela rede: assistir, votar, jogar tomate, perder a conexão e ser posto pa
   bia.ws.close();
   srv.encerrar();
 
-  const outro = criarServidor({ pasta: 'nao-existe' });
+  const outro = criarServidor({ tempoRevelar: 5, pasta: 'nao-existe' });
   await new Promise((r) => outro.listen(0, r));
   const ws = new WebSocket(`ws://127.0.0.1:${outro.address().port}/ws`);
   await new Promise((r) => ws.on('open', r));
@@ -144,7 +145,7 @@ test('pela rede: assistir, votar, jogar tomate, perder a conexão e ser posto pa
 });
 
 test('pela rede: fechar a plateia manda todo mundo embora e ninguém mais entra', { timeout: 5_000 }, async () => {
-  const srv = criarServidor({ pasta: 'nao-existe' });
+  const srv = criarServidor({ tempoRevelar: 5, pasta: 'nao-existe' });
   await new Promise((r) => srv.listen(0, r));
   const abrir = () => new Promise((ok) => { const ws = new WebSocket(`ws://127.0.0.1:${srv.address().port}/ws`); ws.on('open', () => ok(ws)); });
   const receber = (ws, t) => new Promise((ok) => ws.on('message', (d) => { const m = JSON.parse(d); if (m.t === t) ok(m); }));
@@ -178,7 +179,7 @@ async function cliente(porta, primeira) {
 }
 
 test('a tela de palco vê a mesa toda e nenhuma mão', { timeout: 5_000 }, async () => {
-  const srv = criarServidor({ pasta: 'nao-existe', tempoRoleta: 0 });
+  const srv = criarServidor({ tempoRevelar: 5, pasta: 'nao-existe', tempoRoleta: 0 });
   await new Promise((r) => srv.listen(0, r));
   const porta = srv.address().port;
   const abrir = (m) => cliente(porta, m);
@@ -213,7 +214,7 @@ test('a tela de palco não mostra quem jogou cada carta nem com a regra "Sem seg
 });
 
 test('subir ao palco: quem levantou a mão é chamado e senta na mesa', { timeout: 5_000 }, async () => {
-  const srv = criarServidor({ pasta: 'nao-existe', tempoSubir: 150 });
+  const srv = criarServidor({ tempoRevelar: 5, pasta: 'nao-existe', tempoSubir: 150 });
   await new Promise((r) => srv.listen(0, r));
   const abrir = (m) => cliente(srv.address().port, m);
   const ana = await abrir({ t: 'criar', nome: 'Ana' });

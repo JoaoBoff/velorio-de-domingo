@@ -13,11 +13,13 @@ var _depois: Carta
 var _carta: Control
 var _titulo: Label
 var _luz: ShaderMaterial
+var _som := "unica"
 
 
 ## antes e depois são a mesma carta, já desenhada em cada nível.
 func _init(antes: Carta, depois: Carta, titulo: String, cor: Color) -> void:
 	_antes = antes
+	_som = "lendaria" if depois.nome == "lendaria" else "unica"
 	_depois = depois
 	_luz = ShaderMaterial.new()
 	_luz.shader = ESTOURO
@@ -79,6 +81,7 @@ func _ready() -> void:
 
 
 func _aparecer() -> void:
+	Som.tocar("susto", 0.7)
 	mouse_filter = MOUSE_FILTER_STOP
 
 func _por(valor: float, nome: String) -> void:
@@ -90,6 +93,7 @@ func _virar() -> void:
 	_antes.visible = false
 	_depois.visible = true
 	_depois.virar(false)
+	Som.tocar(_som, 1.0, 0.0)
 	var t := create_tween().set_parallel()
 	t.tween_method(_por.bind("clarao"), 0.9, 0.0, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	t.tween_method(_por.bind("halo"), 1.5, 1.0, 1.2)
