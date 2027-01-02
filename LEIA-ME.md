@@ -213,6 +213,21 @@ Grava em `saida/windows` e `saida/linux`. Precisa de Rust, com o alvo `x86_64-pc
 5. Em armazenamento persistente (Persistent Storage), monta um volume em `/app/dados`. Sem ele, as cartas perdem o nível e os baralhos com código e os logins da Twitch somem a cada deploy. O volume precisa aceitar escrita do usuário `node` (uid 1000).
 6. Mantém **uma réplica só**: as salas ficam na memória do servidor. Um novo deploy encerra as partidas em andamento.
 
+## Servidor privado
+
+Com a variável `CONVITE` (uma senha de 10 letras ou mais), só abre o jogo quem tem o link `https://endereco/?convite=SENHA` ou escreve a senha na entrada. O aparelho fica lembrado por 6 meses, e trocar a senha tira o acesso de todo mundo. Vale para as páginas, as fotos, `/ws` e `/voz`; só `/saude` fica aberta. Funciona junto com os outros endereços, como `/?palco=CÓDIGO&convite=SENHA` no OBS. Sem a variável, o servidor é aberto. A versão de PC ainda não manda o convite: com ele ligado, só se joga pelo navegador.
+
+A senha nunca vai para o repositório, que é público.
+
+## Publicar no Render, de graça
+
+O `render.yaml` já diz tudo: abre https://render.com/deploy?repo=https://github.com/JoaoBoff/velorio-de-domingo e preenche só o `CONVITE`. Limites do plano grátis:
+
+- Dorme depois de 15 minutos sem ninguém, e a primeira pessoa espera cerca de 1 minuto. Com o jogo aberto em alguma aba, não dorme (a página chama `/saude` a cada 4 minutos).
+- 5 GB de saída por mês. Sem cartão cadastrado, passar disso desliga o jogo até o mês virar; com cartão, cobra.
+- Não guarda disco: o nível das cartas, os baralhos com código e os logins da Twitch somem quando ele dorme ou reinicia. As cartas de cada pessoa ficam no navegador dela.
+- Não publica sozinho a cada mudança no repositório, para não derrubar partidas: no painel, **Manual Deploy**.
+
 Não há banco de dados: só arquivos, com a fama das cartas e os baralhos com código. As outras cartas de cada pessoa ficam só no navegador dela.
 
 As cartas de resposta podem ter imagem. O navegador reduz a foto para um JPEG de até 512 px e guarda junto com as cartas. Ao entrar numa sala, ele envia as imagens ao servidor, que as mantém só na memória, enquanto a sala existir (até 60 por pessoa, 150 KB cada, 256 MB no total).
