@@ -2,13 +2,13 @@
 
 importer="font_data_dynamic"
 type="FontFile"
-uid="uid://3gbcvehrcho2"
-path="res://.godot/imported/alegreya-sans-extra.woff2-00df9a0f8327c0aa0c1275401b3030c1.fontdata"
+uid="uid://c64jqp3yhrlj7"
+path="res://.godot/imported/zilla-slab-media.woff2-452630d2caba1758a9aadef90f3986a2.fontdata"
 
 [deps]
 
-source_file="res://fontes/alegreya-sans-extra.woff2"
-dest_files=["res://.godot/imported/alegreya-sans-extra.woff2-00df9a0f8327c0aa0c1275401b3030c1.fontdata"]
+source_file="res://fontes/zilla-slab-media.woff2"
+dest_files=["res://.godot/imported/zilla-slab-media.woff2-452630d2caba1758a9aadef90f3986a2.fontdata"]
 
 [params]
 

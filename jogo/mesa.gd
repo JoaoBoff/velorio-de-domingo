@@ -33,8 +33,15 @@ const DEGRAUS := [Vector3(0, 0.6525, 0), Vector3(-0.927, 0.441, 0), Vector3(0.92
 ## O que muda de um cenário para o outro. A arquibancada, a mesa e o caixão são os mesmos.
 ## A ordem é a do piso e da parede nos sombreadores.
 const CENARIOS := ["circo", "boteco", "capela"]
-const MURETAS := [[Color("5a2450"), Color("d9c3a0"), 40.0], [Color("1f6f86"), Color("f1dfb4"), 64.0], [Color("7d4f2a"), Color("d6a468"), 28.0]]
-const PECAS := ["", "bar", "altar"]
+const PECAS := ["tenda", "bar", "altar"]
+## Os degraus da plateia: veludo no circo, madeira pintada de verde no boteco e bancos de igreja na capela.
+const DEGRAUS_DA_PLATEIA := [Color("6b2438"), Color("24513a"), Color("6a3f22")]
+## A cerca em volta do palco: 24 módulos iguais, feitos em cenario.py.
+const MODULOS := 24
+const RAIO_CERCA := 2.95
+const FUNDO_CERCA := -0.30
+const LONA := {"cor": Color("8f2430"), "cor_listra": Color("e6d2a8"), "listras": 26.0}
+const LETREIRO := preload("res://bonecos/letreiro.glb")
 
 ## Cria o Control de uma carta (dados, é_pergunta) para ela aparecer escrita na mesa.
 var fazer_face := Callable()
@@ -88,13 +95,16 @@ var _texto_pergunta := ""
 var _mostrou := ""
 var _fase := ""
 var roleta: RodaDaSorte
-var _cenario := 0
+var _cenario := -1
 var _lona: MeshInstance3D
-var _mureta: MeshInstance3D
+var _degraus: ShaderMaterial
+var _terreiro: ShaderMaterial
 var _coroas: Node3D
 ## Enfeites pendurados e a peça do fundo de cada cenário, feitos na primeira vez que aparecem.
 var _enfeites := [null, null, null]
 var _pecas := [null, null, null]
+var _chaos := [null, null, null]
+var _cercas := [null, null, null]
 var _rodando := false
 ## Os três primeiros estão no pódio, no lugar da mesa.
 var _no_podio := false
@@ -163,18 +173,16 @@ func _montar_circo() -> void:
 	# Tablado, com a mureta pintada em volta.
 	_palco = _material(PALCO)
 	var tablado := CylinderMesh.new()
-	tablado.top_radius = 2.75
-	tablado.bottom_radius = 2.75
+	tablado.top_radius = 2.88
+	tablado.bottom_radius = 2.88
 	tablado.height = 0.3
 	tablado.radial_segments = 96
 	_peca(tablado, _palco, Vector3(0, -0.15, 0))
-	var fundo := {"cor": Color("5a2450"), "cor_listra": Color("d9c3a0")}
-	_mureta = _fora(_torno([[2.76, 0.0], [2.76, 0.17], [2.80, 0.20], [2.98, 0.20], [3.02, 0.17], [3.02, -0.3]], 96), fundo.merged({"listras": 40.0}))
-	_fora(_torno([[2.9, -0.3], [9.5, -0.3]], 48), {"cor": Color("3a2238")})
+	_terreiro = _material(PLATEIA)
+	_fora(_torno([[2.8, -0.3], [9.5, -0.3]], 48), {}).material_override = _terreiro
 	# Lona: parede e teto listrados.
-	_lona = _fora(_torno([[9.2, -0.3], [9.0, 2.7], [8.8, 3.1], [5.2, 4.6], [2.2, 6.3], [0.3, 8.0]], 96), fundo.merged({"listras": 26.0}))
+	_lona = _fora(_torno([[9.2, -0.3], [9.0, 2.7], [8.8, 3.1], [5.2, 4.6], [2.2, 6.3], [0.3, 8.0]], 96), LONA)
 	_arquibancada()
-	_enfeites[0] = _lampadas()
 
 	_letreiro = Node3D.new()
 	_letreiro.position = Vector3(0, 2.2, -2.64)
@@ -187,6 +195,7 @@ func _montar_circo() -> void:
 	add_child(_mesa)
 
 	_velorio()
+	por_cenario("circo")
 
 	_facho = _peca(_torno([[0.05, 4.2], [0.62, 0.0]], 40), _material(FACHO))
 	_facho.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -387,6 +396,7 @@ func _arquibancada() -> void:
 	const FILAS := 6
 	const ARCO := deg_to_rad(236.0)
 	_gente = _material(PLATEIA, {"cor": Color("6d4663"), "gente": 1.0})
+	_degraus = _material(PLATEIA)
 	var lugares := [[], [], [], []]
 	var melhores := []
 	var sorte := RandomNumberGenerator.new()
@@ -394,7 +404,7 @@ func _arquibancada() -> void:
 	for f in FILAS:
 		var r := 3.65 + f * 0.62
 		var y := -0.02 + f * 0.30
-		_fora(_torno([[r - 0.30, y - 0.34], [r - 0.30, y - 0.01], [r - 0.28, y], [r + 0.34, y]], 64, ARCO), {"cor": Color("3d2138")})
+		_fora(_torno([[r - 0.30, y - 0.34], [r - 0.30, y - 0.01], [r - 0.28, y], [r + 0.34, y]], 64, ARCO), {}).material_override = _degraus
 		var n := int(r * ARCO / 0.50)
 		for i in n:
 			if sorte.randf() < 0.07:
@@ -514,30 +524,65 @@ func por_cenario(nome: String) -> void:
 		return
 	_cenario = qual
 	_palco.set_shader_parameter("piso", qual)
-	var m: Array = MURETAS[qual]
-	for k in 3:
-		_mureta.material_override.set_shader_parameter(["cor", "cor_listra", "listras"][k], m[k])
-	_lona.material_override = _material(PLATEIA, {"cor": MURETAS[0][0], "cor_listra": MURETAS[0][1], "listras": 26.0}) if qual == 0 else _material(PAREDE, {"tipo": qual})
-	if not _enfeites[qual]:
-		_enfeites[qual] = _lampadas(true) if qual == 1 else _lustres()
+	_degraus.set_shader_parameter("cor", DEGRAUS_DA_PLATEIA[qual])
+	_terreiro.set_shader_parameter("cor", DEGRAUS_DA_PLATEIA[qual].darkened(0.3))
+	_lona.material_override = _material(PLATEIA, LONA) if qual == 0 else _material(PAREDE, {"tipo": qual})
 	_coroas.visible = qual != 1
-	if qual > 0 and not _pecas[qual]:
+	if not _pecas[qual]:
+		_enfeites[qual] = [_lampadas, _lampadas.bind(true), _lustres][qual].call()
 		_pecas[qual] = Node3D.new()
+		_pecas[qual].scale = Vector3.ONE * Boneco.ESCALA
+		_pecas[qual].position = Vector3(0, 0, -0.38)
 		_funeral.add_child(_pecas[qual])
 		_trazer(_pecas[qual], PECAS[qual])
+		_chaos[qual] = Node3D.new()
+		_chaos[qual].scale = Vector3.ONE * Boneco.ESCALA
+		add_child(_chaos[qual])
+		_trazer(_chaos[qual], "chao_" + CENARIOS[qual])
+		if qual == 2:
+			_acender(_chamas(), 0.5, _chaos[qual])
+		_cercas[qual] = MultiMeshInstance3D.new()
+		add_child(_cercas[qual])
+		_cercar(_cercas[qual], "cerca_" + CENARIOS[qual])
 	for i in 3:
-		if _enfeites[i]:
-			_enfeites[i].visible = i == qual
-		if _pecas[i]:
-			_pecas[i].visible = i == qual
+		for x in [_enfeites[i], _pecas[i], _chaos[i], _cercas[i]]:
+			if x:
+				x.visible = i == qual
+
+
+## Onde queimam as velas dos tocheiros da capela. As contas são as de chao_capela, em cenario.py.
+func _chamas() -> Array:
+	var pontos := []
+	for s in [-1, 1]:
+		for k in 3:
+			var a: float = TAU * k / 3 + 0.5 * s
+			pontos.append(Vector3(s * 3.95 + cos(a) * 0.17, 1.93 + 0.16 * posmod(k + s, 3), 3.30 - sin(a) * 0.17) * 0.36)
+	return pontos
 
 
 func _trazer(onde: Node3D, peca: String) -> void:
-	onde.scale = Vector3.ONE * Boneco.ESCALA
-	onde.position = Vector3(0, 0, -0.38)
 	var cena: PackedScene = await Figuras.peca(peca, self)
 	if cena:
 		onde.add_child(cena.instantiate())
+
+
+## Repete o módulo da cerca em volta do palco.
+func _cercar(onde: MultiMeshInstance3D, peca: String) -> void:
+	var cena: PackedScene = await Figuras.peca(peca, self)
+	if not cena:
+		return
+	var modelo := cena.instantiate()
+	var malha: MeshInstance3D = modelo.find_children("*", "MeshInstance3D", true, false)[0]
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = malha.mesh
+	mm.instance_count = MODULOS
+	for i in MODULOS:
+		var giro := Basis(Vector3.UP, TAU * i / MODULOS)
+		mm.set_instance_transform(i, Transform3D(giro.scaled(Vector3.ONE * Boneco.ESCALA), giro * Vector3(0, 0, RAIO_CERCA) + Vector3(0, FUNDO_CERCA, 0)))
+	onde.multimesh = mm
+	onde.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	modelo.free()
 
 
 func _acender(pontos: Array, tamanho: float, pai: Node = self) -> void:
@@ -633,40 +678,28 @@ func _pendurar_letreiro(tamanho: float, onde: Vector3) -> void:
 		var p := Vector2(signf(c.x) * pow(absf(c.x), 0.52), signf(c.y) * pow(absf(c.y), 0.52)) * meia
 		p.y += (1.0 - pow(p.x / meia.x, 2.0)) * tamanho * (0.22 if p.y > 0 else -0.08)
 		borda.append(p)
-	for camada in 2:
-		var s := SurfaceTool.new()
-		s.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var folga := 1.0 if camada == 0 else 0.955
-		for i in borda.size():
-			for p in [Vector2.ZERO, borda[(i + 1) % borda.size()], borda[i]]:
-				s.set_normal(Vector3.BACK)
-				s.add_vertex(Vector3(p.x * folga, p.y * folga, 0))
-		_peca(s.commit(), _barro("d39a3a" if camada == 0 else "6e1f2b"), Vector3(0, 0, camada * 0.012), _letreiro)
+	var placa := LETREIRO.instantiate()
+	placa.scale = Vector3.ONE * tamanho / 0.58 * Boneco.ESCALA
+	placa.position.z = -0.08
+	_letreiro.add_child(placa)
 	for lado in [-1, 1]:
 		var corda := CylinderMesh.new()
 		corda.top_radius = 0.012
 		corda.bottom_radius = 0.012
 		corda.height = 3.0
 		_peca(corda, _barro("c9a878"), Vector3(lado * meia.x * 0.62, meia.y + 1.55, -0.02), _letreiro)
-	var linhas := ["Velório", "de Domingo"]
-	for i in linhas.size():
-		var t := TextMesh.new()
-		t.text = linhas[i]
-		t.font = fonte_letreiro
-		t.font_size = 96
-		t.pixel_size = tamanho / 96.0
-		t.depth = 0.02
-		t.curve_step = 1.5
-		_peca(t, _barro("fff3da"), Vector3(0, (0.48 - i * 0.90) * tamanho, 0.03), _letreiro)
-	for p in _letreiro.get_children():
-		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if p.material_override:
-			# A placa está longe do facho, mas tem luz própria.
-			p.material_override.set_shader_parameter("aceso", 0.62)
 	var luzes := []
 	for i in range(0, 72, 2):
-		luzes.append(Vector3(borda[i].x * 0.978, borda[i].y * 0.978, 0.05))
+		luzes.append(Vector3(borda[i].x * 0.978, borda[i].y * 0.955, 0.05))
 	_acender(luzes, 0.30 * tamanho, _letreiro)
+	# As lâmpadas clareiam a própria placa, que está longe do facho.
+	var brilho := OmniLight3D.new()
+	brilho.light_color = Color("ffe2b8")
+	brilho.light_energy = 1.3
+	brilho.light_specular = 0.2
+	brilho.omni_range = 3.0
+	brilho.position = Vector3(0, 0.1, 1.4)
+	_letreiro.add_child(brilho)
 
 
 # --- Câmera ---------------------------------------------------------------
@@ -674,7 +707,7 @@ func _pendurar_letreiro(tamanho: float, onde: Vector3) -> void:
 func ajustar(retrato: bool) -> void:
 	_retrato = retrato
 	_palco.set_shader_parameter("mesa", _raio)
-	_pendurar_letreiro(0.50 if retrato else 0.58, Vector3(0, 2.45, -2.5))
+	_pendurar_letreiro(0.50 if retrato else 0.58, Vector3(0, 2.45 if retrato else 2.56, -2.5))
 	camera.keep_aspect = Camera3D.KEEP_WIDTH if retrato else Camera3D.KEEP_HEIGHT
 	if retrato:
 		_vistas = {

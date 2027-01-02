@@ -8,7 +8,7 @@ Jogo de cartas de humor pesado para 3 a 10 pessoas, no navegador (PC e celular),
 - `arte/mamulengo/`: o pacote dos bonecos, com o guia de estilo (`ESTILO.md`), o guia das cartas, as referências e o código que faz os modelos e as cartas
 - `arte/gerar.py`: esculpe a plateia e as flores das coroas
 
-No cliente, `mesa.gd` é a cena 3D (circo, boteco ou capela, plateia, bonecos, cartas na mesa), `main.gd` são as telas por cima dela e `recorte.gd` é o papel recortado dos botões e painéis.
+No cliente, `mesa.gd` é a cena 3D (circo, boteco ou capela, plateia, bonecos, cartas na mesa), `main.gd` são as telas por cima dela e `placa.gd` são as peças entalhadas dos botões e painéis.
 
 ## Bonecos
 
@@ -115,13 +115,17 @@ As regras estão em `servidor/plateia.js`.
 
 ## Cenários
 
-Quem cria a sala escolhe em **Ajustes** onde é o velório: no circo, no boteco ou na capela. Muda só o visual, e a arquibancada é a mesma nos três. A lista é `CENARIOS`, em `servidor/jogo.js` e em `jogo/mesa.gd`, na mesma ordem. Parede e teto estão em `parede.gdshader`, o piso em `palco.gdshader`, e o bar e o altar só são baixados quando o cenário é escolhido.
+Quem cria a sala escolhe em **Ajustes** onde é o velório: no circo, no boteco ou na capela. Muda só o visual, e a arquibancada é a mesma nos três. A lista é `CENARIOS`, em `servidor/jogo.js` e em `jogo/mesa.gd`, na mesma ordem. Parede e teto estão em `parede.gdshader`, o piso em `palco.gdshader`, e as peças só são baixadas quando o cenário é escolhido: o fundo (`tenda`, `bar` ou `altar`), a cerca em volta do palco (`cerca_<cenário>`, um módulo repetido 24 vezes) e os objetos do chão (`chao_<cenário>`).
+
+## Menus
+
+Botões, painéis, campos e folhetos são imagens renderizadas com o kit do pacote em `arte/mamulengo/interface/gerar_interface.py` e desenhadas por `jogo/placa.gd`, que mantém as quinas e estica o miolo. O vermelho é a ação principal da tela, o azul é o que está escolhido e o creme é o resto, como manda o ESTILO.md. A letra é a Zilla Slab. A página da plateia usa as mesmas peças em `.webp`, dentro de `servidor/plateia`.
 
 ## Peças de cenário
 
-A roleta, o pódio, o bar, o altar, o tomate e a rosa saem de `arte/mamulengo/modelos/jogo/cenario.py`, com o mesmo kit dos bonecos. Para refazer, com o Blender 5.3 ou `pip install bpy==5.3.1`:
+A roleta, o pódio, a tenda, o bar, o altar, o letreiro, as cercas, os objetos do chão, o tomate e a rosa saem de `arte/mamulengo/modelos/jogo/cenario.py`, com o mesmo kit dos bonecos. Para refazer, com o Blender 5.3 ou `pip install bpy==5.3.1`:
 
-    python cenario.py -- roleta roda podio bar altar tomate rosa respingo tintas
+    python cenario.py -- roleta roda podio bar altar tomate rosa respingo tintas tenda letreiro cerca_circo cerca_boteco cerca_capela chao_circo chao_boteco chao_capela
 
 ## Cartas raras, únicas e lendárias
 
