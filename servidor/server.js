@@ -17,6 +17,7 @@ const MAX_SALAS = 300;
 const MAX_IMAGEM = 150 * 1024;
 const MAX_LADO = 1024;
 const LUGARES = 200; // quantas pessoas da plateia aparecem na arquibancada 3D
+const MAX_TELOES = 4; // telas de palco abertas por sala
 const MAX_MEMORIA_IMAGENS = 256 * 1024 * 1024;
 
 // Lê largura e altura do cabeçalho do JPEG. Devolve null se não for um JPEG.
@@ -59,7 +60,7 @@ function convite(origem, codigo) {
   return { url, qr: Array.from({ length: n }, (_, y) => Array.from({ length: n }, (_, x) => (qr.isDark(y, x) ? 1 : 0)).join('')) };
 }
 
-export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, pausaRobo, folga = 1_000, toleranciaPlateia = 60_000, paginas = path.join(AQUI, 'plateia'), pasta = path.join(AQUI, 'public'), arquivoFama = null } = {}) {
+export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vidaSalaVazia = 300_000, tempoJogada, tempoRoleta, pausaRobo, folga = 1_000, toleranciaPlateia = 60_000, tempoSubir = 120_000, paginas = path.join(AQUI, 'plateia'), pasta = path.join(AQUI, 'public'), arquivoFama = null } = {}) {
   const fama = new Fama(arquivoFama);
   const arquivos = carregarArquivos(pasta);
   const daPlateia = carregarArquivos(paginas);
@@ -111,6 +112,9 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
       return res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': imagem.length, 'cache-control': 'private, max-age=86400, immutable', 'x-content-type-options': 'nosniff' }).end(imagem);
     }
     if (rota === '/saude') return res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
+    // Endereço curto da tela de palco, para digitar na TV.
+    const [, tv] = rota.match(/^\/tv\/([A-Za-z]{4})\/?$/) ?? [];
+    if (tv) return res.writeHead(302, { location: `/?palco=${tv.toUpperCase()}` }).end();
     // A página da plateia é leve e não carrega o jogo: /p/ABCD, com os arquivos em /plateia/.
     const a = /^\/p\/[A-Za-z]{4}\/?$/.test(rota) ? daPlateia.get('/index.html')
       : rota.startsWith('/plateia/') ? daPlateia.get(rota.slice('/plateia'.length))
@@ -129,6 +133,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
 
   function difundir(sala) {
     for (const [id, ws] of sala.conexoes) if (sala.achar(id)) enviar(ws, sala.estadoPara(id));
+    for (const ws of sala.teloes) enviar(ws, sala.estadoPara());
     mostrarPalco(sala);
     clearTimeout(sala.relogio);
     clearTimeout(sala.contagem);
@@ -144,7 +149,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     }
     chamarRobo(sala);
     clearTimeout(sala.faxina);
-    if (!sala.conexoes.size) sala.faxina = setTimeout(() => { clearTimeout(sala.relogio); clearTimeout(sala.robo); clearTimeout(sala.contagem); salas.delete(sala.codigo); fecharPlateia(sala); }, vidaSalaVazia).unref();
+    if (!sala.conexoes.size) sala.faxina = setTimeout(() => { clearTimeout(sala.relogio); clearTimeout(sala.robo); clearTimeout(sala.contagem); salas.delete(sala.codigo); fecharPlateia(sala); for (const ws of sala.teloes) { ws.telao = null; enviar(ws, { t: 'expirou' }); } }, vidaSalaVazia).unref();
   }
 
   // --- Plateia ---
@@ -154,12 +159,13 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     const texto = JSON.stringify(msg);
     for (const ws of sala.assistindo.values()) if (ws.readyState === 1) ws.send(texto);
   };
-  const paraMesa = (sala, msg) => { for (const ws of sala.conexoes.values()) enviar(ws, msg); };
+  const paraMesa = (sala, msg) => { for (const ws of [...sala.conexoes.values(), ...sala.teloes]) enviar(ws, msg); };
   const mostrarPalco = (sala) => { if (sala.assistindo.size) paraPlateia(sala, sala.estadoPlateia()); };
 
   const arquibancada = (sala) => ({
     t: 'plateia', total: sala.plateia.total,
     gente: [...sala.plateia.pessoas.values()].filter((p) => p.lugar < LUGARES).map((p) => [p.lugar, p.nome, p.vulto, p.roupa]),
+    maos: sala.plateia.maos().slice(0, 50).map((p) => [p.id, p.nome]),
   });
   const urna = (sala) => ({ t: 'urna', votos: sala.plateia.contarUrna(), favoritas: sala.plateia.favoritas.size });
 
@@ -201,7 +207,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     sala.assistindo.set(p.id, ws);
     if (outra && outra !== ws) { outra.assiste = outra.pessoa = null; outra.close(4000, 'aberto em outra aba'); }
     enviar(ws, { t: 'sentou', codigo: sala.codigo, token: p.token, nome: p.nome, lugar: p.lugar, vulto: p.vulto, roupa: p.roupa });
-    enviar(ws, { ...sala.estadoPlateia(), meuVoto: sala.ordem.indexOf(sala.plateia.favoritas.get(p.id)), minhaRegra: sala.plateia.urna?.votos.get(p.id) ?? null });
+    enviar(ws, { ...sala.estadoPlateia(), meuVoto: sala.ordem.indexOf(sala.plateia.favoritas.get(p.id)), minhaRegra: sala.plateia.urna?.votos.get(p.id) ?? null, levantada: !!p.quer });
     enviar(ws, urna(sala));
     contarGente(sala);
   }
@@ -213,6 +219,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     if (sala.assistindo.get(pessoa.id) !== ws) return;
     sala.assistindo.delete(pessoa.id);
     pessoa.online = false;
+    if (pessoa.quer) contarGente(sala);
     const ir = () => { if (!sala.assistindo.has(pessoa.id)) { sala.plateia.sair(pessoa.id); if (salas.has(sala.codigo)) contarGente(sala); } };
     // A tela do celular apaga toda hora: o lugar fica guardado por um tempo.
     if (saiu) ir(); else setTimeout(ir, toleranciaPlateia).unref();
@@ -222,6 +229,33 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     for (const ws of sala.assistindo.values()) { ws.assiste = ws.pessoa = null; enviar(ws, { t: 'acabou' }); ws.close(1000); }
     sala.assistindo.clear();
     for (const id of [...sala.plateia.pessoas.keys()]) sala.plateia.sair(id);
+  }
+
+  // --- Tela de palco: a mesa 3D para a TV ou para a live. Só olha. ---
+
+  function abrirTelao(ws, m) {
+    const sala = salas.get(String(m.codigo ?? '').trim().toUpperCase());
+    if (!sala) return enviar(ws, { t: 'expirou' });
+    if (sala.teloes.size >= MAX_TELOES && !sala.teloes.has(ws)) throw new ErroDeJogo('Essa sala já tem telas de palco demais.');
+    ws.telao = sala;
+    sala.teloes.add(ws);
+    enviar(ws, { t: 'telao', codigo: sala.codigo, plateia: convite(ws.origem, sala.codigo) });
+    enviar(ws, arquibancada(sala));
+    enviar(ws, sala.estadoPara());
+    enviar(ws, urna(sala));
+  }
+
+  // A pessoa deixa a arquibancada e abre o jogo com o lugar da mesa já garantido.
+  function subirAoPalco(sala, dono, quem) {
+    const j = sala.chamar(dono, sala.plateia.pessoas.get(quem));
+    const ws = sala.assistindo.get(quem);
+    enviar(ws, { t: 'subiu', codigo: sala.codigo, token: j.token });
+    levantar(ws, true);
+    setTimeout(() => {
+      if (!j.subindo || !salas.has(sala.codigo) || !sala.achar(j.id)) return;
+      sala.sair(j.id);
+      difundir(sala);
+    }, tempoSubir).unref();
   }
 
   function tratarPlateia(ws, m) {
@@ -236,6 +270,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
         if (esperando && !sala.plateia.espera()) difundir(sala); // foi o último voto que faltava
         return;
       }
+      case 'quero': sala.pedirParaJogar(pessoa, !!m.sim); return contarGente(sala);
       case 'sair': return levantar(ws, true);
       default:
     }
@@ -265,6 +300,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     const sala = new Sala(codigo, BARALHOS, fama);
     sala.conexoes = new Map();
     sala.assistindo = new Map(); // id da pessoa da plateia -> conexão
+    sala.teloes = new Set();
     sala.reacoes = [];
     sala.resumos = {};
     if (tempoJogada !== undefined) sala.tempoJogada = tempoJogada;
@@ -300,6 +336,8 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
   function tratar(ws, m) {
     if (m.t === 'assistir' && !ws.sala) return assistir(ws, m);
     if (ws.assiste) return tratarPlateia(ws, m);
+    if (ws.telao) return;
+    if (m.t === 'telao' && !ws.sala) return abrirTelao(ws, m);
     if (m.t === 'criar' || m.t === 'entrar' || m.t === 'voltar') {
       if (ws.sala) soltar(ws, true);
       const codigo = String(m.codigo ?? '').trim().toUpperCase();
@@ -333,7 +371,8 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
         break;
       case 'figura': sala.trocarFigura(id); break;
       case 'robo': if (m.tirar) sala.tirarRobo(id); else sala.porRobo(id); break;
-      case 'iniciar': sala.iniciar(id); break;
+      case 'chamar': subirAoPalco(sala, id, m.id); break;
+      case 'iniciar': sala.iniciar(id); contarGente(sala); break;
       case 'jogar': sala.jogar(id, m.ids); break;
       case 'passar': sala.passar(id, m.id); break;
       case 'votar': sala.votar(id, m.indice); break;
@@ -354,7 +393,7 @@ export function criarServidor({ tolerancia = 30_000, pausaResultado = 12_000, vi
     ws.fichas = 30;
     ws.on('pong', () => { ws.vivo = true; });
     ws.on('error', () => {});
-    ws.on('close', () => { soltar(ws, false); levantar(ws, false); });
+    ws.on('close', () => { soltar(ws, false); levantar(ws, false); ws.telao?.teloes.delete(ws); });
     ws.on('message', (dados) => {
       if (--ws.fichas < 0) return ws.close(1008, 'devagar');
       let m;

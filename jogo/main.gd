@@ -35,6 +35,11 @@ var estado := {}
 ## Quem assiste: {total, gente}. E o endereço da plateia: {url, qr}.
 var plateia := {"total": 0, "gente": []}
 var da_plateia := {}
+## Tela de palco: a mesa para a TV ou para a live. Só olha, e não mostra a mão de ninguém.
+var telao := false
+var _tela_cheia: Button
+var _mexeu := -9999
+var _em_volta := []
 var _urna := []
 ## O que fica no alto da tela do celular durante a votação, para as plaquinhas não irem para trás.
 var _faixas: Control
@@ -146,10 +151,16 @@ func _ready() -> void:
 	rede.mudou.connect(_ao_mudar_conexao)
 	if OS.has_feature("web"):
 		codigo_digitado = str(JavaScriptBridge.eval("(new URLSearchParams(location.search).get('sala')||'').slice(0,4).toUpperCase()"))
+		var ver := str(JavaScriptBridge.eval("(new URLSearchParams(location.search).get('palco')||'').slice(0,4).toUpperCase()"))
+		if ver != "":
+			rede.retomada = {"t": "telao", "codigo": ver}
 		var salvo: Variant = JavaScriptBridge.eval("sessionStorage.getItem('velorio')||''")
 		var r: Variant = JSON.parse_string(salvo) if salvo else null
-		if r is Dictionary:
+		if r is Dictionary and ver == "":
 			rede.retomada = r
+		# Quem volta, ou foi chamado da plateia, não passa pela tela inicial.
+		if not rede.retomada.is_empty():
+			tela = "sala"
 	add_child(rede)
 	get_window().size_changed.connect(_ajustar)
 	_ajustar()
@@ -164,6 +175,8 @@ func _process(d: float) -> void:
 		_tempo_acabou = true
 		_ao_acabar_tempo()
 	_mover_etiquetas()
+	if telao:
+		_passear(d)
 
 
 ## Se a média fica abaixo de 24 quadros em duas medidas seguidas de 4 segundos, a cena perde detalhe.
@@ -239,6 +252,13 @@ func _ao_receber(m: Dictionary) -> void:
 			_enviar_cartas()
 			if tela == "inicio":
 				tela = "sala"
+		"telao":
+			telao = true
+			da_plateia = m.plateia
+			rede.retomada = {"t": "telao", "codigo": m.codigo}
+			estado = {}
+			tela = "sala"
+			_por_tela_cheia()
 		"expirou":
 			_voltar_ao_inicio()
 			_avisar("Aquela sala já foi enterrada.")
@@ -371,7 +391,11 @@ func _voltar_ao_inicio() -> void:
 	if is_instance_valid(roleta):
 		roleta.queue_free()
 	rede.retomada = {}
-	_guardar_sessao("")
+	if not telao:
+		_guardar_sessao("")
+	telao = false
+	if is_instance_valid(_tela_cheia):
+		_tela_cheia.queue_free()
 	estado = {}
 	_sentar_plateia({"total": 0, "gente": []})
 	_por_no_podio(false)
@@ -847,7 +871,10 @@ func _desenhar() -> void:
 			if estado.is_empty():
 				m.add_child(_texto("Entrando na sala...", 22))
 			elif estado.fase == "lobby":
-				_tela_lobby(m)
+				if telao:
+					_lobby_do_telao(m)
+				else:
+					_tela_lobby(m)
 			elif no_podio:
 				_tela_podio(m)
 			else:
@@ -905,7 +932,9 @@ func _etiqueta(j: Dictionary) -> Control:
 	if not lobby:
 		partes.append([str(int(j.pontos)), 15 if cheia else (19 if retrato else 22), TINTA, true])
 	var nota := ""
-	if not j.online:
+	if j.get("subindo", false):
+		nota = "subindo"
+	elif not j.online:
 		nota = "caiu"
 	elif lobby and (j.id == estado.eu or estado.jogadores.size() <= (3 if retrato else 4)):
 		nota = Figuras.TODAS[int(j.figura)].nome
@@ -935,41 +964,50 @@ func _mover_etiquetas() -> void:
 	# No PC, a coluna da esquerda ocupa o canto de cima.
 	var comeco := 6.0
 	if not retrato and not estado.is_empty():
-		comeco = 302.0 if estado.fase == "lobby" else (6.0 if no_podio else 362.0)
+		comeco = 302.0 if estado.fase == "lobby" else (6.0 if no_podio else (240.0 if telao else 362.0))
 	var fim := get_viewport_rect().size.x - 6
 	# E, na sala, o painel da direita também.
 	if not retrato and not estado.is_empty() and estado.fase == "lobby":
 		fim -= 334
 	elif not retrato and no_podio:
 		fim -= 350
-	elif not retrato and not estado.is_empty() and not estado.get("urna", []).is_empty():
+	elif not retrato and not estado.is_empty() and (telao or not estado.get("urna", []).is_empty()):
 		fim -= 238
 	# No pódio, o nome de quem venceu a noite ocupa o topo.
 	var teto := 68.0 if no_podio else 4.0
 	if is_instance_valid(_faixas) and not _faixas.is_queued_for_deletion():
 		teto = _faixas.get_global_rect().end.y + 4
 	var postas: Array[Rect2] = []
+	var livre := func(r: Rect2) -> bool: return not postas.any(func(q: Rect2) -> bool: return r.grow(1).intersects(q))
+	var agora := Time.get_ticks_msec()
 	for f in fs:
 		var alvo := mesa.acima_de(f.get_meta("id")) - Vector2(f.size.x / 2, f.size.y)
-		var r := Rect2(Vector2(clampf(alvo.x, comeco, maxf(comeco, fim - f.size.x)), alvo.y), f.size)
-		# Se já tem uma plaquinha ali, sobe até achar espaço. Sem espaço em cima, vai para o lado ou desce.
-		var desce := false
-		for vez in fs.size():
-			for q in postas:
-				if r.grow(1).intersects(q):
-					if desce:
-						r.position.y = q.end.y + 3
-					elif q.position.y - r.size.y - 3 >= teto:
-						r.position.y = q.position.y - r.size.y - 3
-					else:
-						r.position = Vector2(q.end.x + 3, maxf(teto, r.position.y))
-						# Nem do lado cabe: desce para baixo da outra.
-						if r.end.x > fim:
-							desce = true
-							r.position = Vector2(maxf(comeco, fim - r.size.x), q.end.y + 3)
-		r.position.y = maxf(teto, r.position.y)
+		var canto := Vector2(maxf(comeco, fim - f.size.x), 9999)
+		var em := func(d: Vector2) -> Rect2: return Rect2((alvo + d).clamp(Vector2(comeco, teto), canto), f.size)
+		# O desvio de antes continua valendo por um tempo, para a plaquinha não ficar pulando.
+		var desvio: Vector2 = f.get_meta("desvio", Vector2.ZERO)
+		if agora > f.get_meta("ate", 0) or not livre.call(em.call(desvio)):
+			desvio = Vector2.ZERO
+			for d in _desvios():
+				if livre.call(em.call(d)):
+					desvio = d
+					break
+			f.set_meta("desvio", desvio)
+			f.set_meta("ate", agora + 1500)
+		var r: Rect2 = em.call(desvio)
 		postas.append(r)
 		f.position = r.position
+
+
+## Os lugares em volta da cabeça, do mais perto para o mais longe. Para cima é melhor que para baixo.
+func _desvios() -> Array:
+	if _em_volta.is_empty():
+		for x in range(-190, 191, 10):
+			for y in range(-200, 201, 8):
+				_em_volta.append(Vector2(x, y))
+		var custo := func(d: Vector2) -> float: return absf(d.x) + absf(d.y) * (1.0 if d.y < 0 else 1.5)
+		_em_volta.sort_custom(func(p: Vector2, q: Vector2) -> bool: return custo.call(p) < custo.call(q))
+	return _em_volta
 
 
 func _duas_colunas(m: Control) -> Array:
@@ -1063,7 +1101,7 @@ func _tela_lobby(m: Control) -> void:
 	convite.size_flags_vertical = SIZE_SHRINK_CENTER
 	topo.add_child(convite)
 	a.add_child(_texto("Na mesa (%d): %s" % [estado.jogadores.size(), ", ".join(estado.jogadores.map(func(j: Dictionary) -> String:
-		return j.nome + (" (caiu)" if not j.online else (" (criou a sala)" if j.id == estado.dono else (" (robô)" if j.robo else "")))))], 16))
+		return j.nome + (" (subindo ao palco)" if j.get("subindo", false) else " (caiu)" if not j.online else (" (criou a sala)" if j.id == estado.dono else (" (robô)" if j.robo else "")))))], 16))
 	var b: VBoxContainer = fb[1]
 	var mesa_de_bonecos := _linha(8)
 	mesa_de_bonecos.add_child(_botao("Trocar boneco", func() -> void: rede.enviar({"t": "figura"}), false))
@@ -1108,6 +1146,12 @@ func _tela_lobby(m: Control) -> void:
 			q.add_child(lado)
 			a.add_child(q)
 	b.add_child(par)
+	var maos: Array = plateia.get("maos", [])
+	if dono and not maos.is_empty():
+		var n := maos.size()
+		var fila := _botao("1 pessoa da plateia quer jogar" if n == 1 else "%d da plateia querem jogar" % n, _abrir_fila)
+		_apertar(fila)
+		b.add_child(fila)
 	b.add_child(_texto("Cartas de vocês, que entram em qualquer baralho. Perguntas: %d. Respostas: %d." % [estado.nossas.perguntas, estado.nossas.respostas], 15, APAGADO))
 	b.add_child(_opcoes("Baralho", estado.baralhos.map(func(x: Dictionary) -> Array: return [x.id, x.nome]), estado.config.baralho, "baralho", dono, 3 if retrato else 2))
 	for x: Dictionary in estado.baralhos:
@@ -1266,7 +1310,7 @@ func _abrir_plateia() -> void:
 	var v: VBoxContainer = f[1]
 	v.add_child(_texto("Chama a plateia", 32, TINTA, true))
 	v.add_child(_texto("Quem aponta a câmera assiste pelo celular, sem instalar nada e de graça. Vota na próxima regra, escolhe a favorita e joga tomate.", 17))
-	v.add_child(QrCode.new(da_plateia.qr, 300))
+	v.add_child(QrCode.new(da_plateia.qr, 300 if retrato else 232))
 	var endereco := _texto(str(da_plateia.url).trim_prefix("https://").trim_prefix("http://"), 18, APAGADO)
 	endereco.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	endereco.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
@@ -1279,11 +1323,150 @@ func _abrir_plateia() -> void:
 	copiar.size_flags_horizontal = SIZE_EXPAND_FILL
 	l.add_child(copiar)
 	v.add_child(l)
+	v.add_child(_texto("Vai mostrar na TV ou na live? Abre a tela de palco: ela mostra a mesa e nunca a mão de ninguém. Na TV, digita %s/tv/%s" % [_site(), estado.codigo], 15, APAGADO))
+	v.add_child(_botao("Abrir tela de palco", func() -> void: OS.shell_open("%s/?palco=%s" % [str(da_plateia.url).get_slice("/p/", 0), estado.codigo]), false))
 	fundo.gui_input.connect(func(e: InputEvent) -> void:
 		if e is InputEventMouseButton and e.pressed:
 			fundo.queue_free())
 	add_child(fundo)
 	move_child(aviso, -1)
+
+
+## Quem levantou a mão para jogar. Só quem criou a sala chama.
+func _abrir_fila() -> void:
+	var fundo := ColorRect.new()
+	fundo.name = "Fila"
+	fundo.color = Color(Teatro.FUNDO, 0.88)
+	fundo.set_anchors_preset(PRESET_FULL_RECT)
+	var meio := CenterContainer.new()
+	meio.set_anchors_preset(PRESET_FULL_RECT)
+	meio.mouse_filter = MOUSE_FILTER_IGNORE
+	fundo.add_child(meio)
+	var f := _folha(12)
+	f[0].custom_minimum_size.x = 370 if retrato else 440
+	meio.add_child(f[0])
+	f[1].add_child(_texto("Subir ao palco", 32, TINTA, true))
+	f[1].add_child(_texto("Quem tu chamar senta na mesa, e o jogo abre no celular da pessoa. Com a mesa cheia, entra no lugar de um robô.", 17))
+	var lista := _coluna(8)
+	for x in plateia.get("maos", []):
+		var l := _linha(10)
+		var nome := _texto(x[1], 20, TINTA, true)
+		nome.size_flags_horizontal = SIZE_EXPAND_FILL
+		nome.size_flags_vertical = SIZE_SHRINK_CENTER
+		l.add_child(nome)
+		l.add_child(_botao("Chamar", func() -> void:
+			rede.enviar({"t": "chamar", "id": int(x[0])})
+			fundo.queue_free()))
+		lista.add_child(l)
+	var r := _rolar(lista)
+	r.custom_minimum_size.y = minf(300, 62 * plateia.get("maos", []).size())
+	f[1].add_child(r)
+	f[1].add_child(_botao("Fechar", fundo.queue_free, false))
+	add_child(fundo)
+	move_child(aviso, -1)
+
+
+# --- Tela de palco ------------------------------------------------------------
+
+func _site() -> String:
+	return str(da_plateia.url).get_slice("/p/", 0).trim_prefix("https://").trim_prefix("http://")
+
+
+func _lobby_do_telao(m: Control) -> void:
+	var caixa: BoxContainer = VBoxContainer.new() if retrato else HBoxContainer.new()
+	caixa.mouse_filter = MOUSE_FILTER_IGNORE
+	m.add_child(caixa)
+	var fa := _folha(6)
+	caixa.add_child(fa[0])
+	caixa.add_child(_vao())
+	fa[1].add_child(_texto("Para jogar", 30, TINTA, true))
+	fa[1].add_child(_texto("Entra em %s e digita o código:" % _site(), 17))
+	var letras := _texto(estado.codigo, 62, TINTA, true)
+	letras.autowrap_mode = TextServer.AUTOWRAP_OFF
+	fa[1].add_child(letras)
+	fa[1].add_child(_texto("Na mesa: %s." % ", ".join(estado.jogadores.map(func(j: Dictionary) -> String: return j.nome)), 16, APAGADO))
+	if not retrato:
+		fa[0].custom_minimum_size.x = 270
+		fa[0].size_flags_vertical = SIZE_SHRINK_BEGIN
+	if estado.config.get("plateia", true):
+		var fb := _folha(8)
+		caixa.add_child(fb[0])
+		fb[1].add_child(_texto("Para assistir", 30, TINTA, true))
+		fb[1].add_child(_texto("Aponta a câmera do celular. É de graça: vota, vaia e joga tomate.", 17))
+		fb[1].add_child(QrCode.new(da_plateia.qr, 190 if retrato else 250))
+		var n := int(plateia.total)
+		if n > 0:
+			fb[1].add_child(_texto("1 pessoa na plateia" if n == 1 else "%d pessoas na plateia" % n, 17, APAGADO))
+		if not retrato:
+			fb[0].custom_minimum_size.x = 310
+			fb[0].size_flags_vertical = SIZE_SHRINK_BEGIN
+	_por_etiquetas()
+
+
+func _qr_do_telao(frase := "Entra na plateia, vota e joga tomate") -> Control:
+	var p := PanelContainer.new()
+	p.mouse_filter = MOUSE_FILTER_IGNORE
+	p.size_flags_horizontal = SIZE_EXPAND_FILL
+	p.add_theme_stylebox_override("panel", _caixa(PAPEL, 12, 8))
+	p.visible = estado.config.get("plateia", true)
+	var l := _linha(10)
+	p.add_child(l)
+	l.add_child(QrCode.new(da_plateia.qr, 112))
+	var t := _texto(frase, 16, TINTA)
+	t.size_flags_horizontal = SIZE_EXPAND_FILL
+	t.size_flags_vertical = SIZE_SHRINK_CENTER
+	l.add_child(t)
+	return p
+
+
+func _titulo_do_telao() -> String:
+	match estado.fase:
+		"resultado": return _ganhos()
+		"fim": return "%s o velório!" % _campeoes()
+		"julgando": return "%s está escolhendo a pior" % _nome(estado.juiz)
+		"votando": return "A mesa vota na pior de todas"
+	var faltam: Array = estado.jogadores.filter(func(j: Dictionary) -> bool: return j.online and not j.pronto).map(func(j: Dictionary) -> String: return j.nome)
+	var oque := "passar a carta" if estado.fase == "passando" else "jogar"
+	if faltam.size() in [1, 2]:
+		return "Só %s %s %s" % ["falta" if faltam.size() == 1 else "faltam", " e ".join(faltam), oque]
+	return "Cada um passa uma carta" if estado.fase == "passando" else "A mesa está escolhendo as cartas"
+
+
+## Na TV ninguém rola a tela: as cartas encolhem até caber. Se nem assim, a fileira passeia sozinha.
+func _tamanho_no_telao() -> Vector2:
+	var n := 0
+	for g in estado.jogadas:
+		n += g.cartas.size()
+	var w := clampf((get_viewport_rect().size.x - 60) / maxi(1, n) - 14, 112, 145)
+	return Vector2(w, roundf(w * 1.4))
+
+
+func _passear(_d: float) -> void:
+	if is_instance_valid(rolagem):
+		for eixo in ["h", "v"]:
+			var barra: ScrollBar = rolagem.get_h_scroll_bar() if eixo == "h" else rolagem.get_v_scroll_bar()
+			var sobra := barra.max_value - barra.page
+			if sobra > 4:
+				# Vai e volta devagar, parando um pouco em cada ponta.
+				barra.value = sobra * smoothstep(0.15, 0.85, pingpong(Time.get_ticks_msec() / 1000.0 / (3.0 + sobra / 60.0), 1.0))
+	if is_instance_valid(_tela_cheia):
+		_tela_cheia.visible = Time.get_ticks_msec() - _mexeu < 3000 and get_window().mode != Window.MODE_FULLSCREEN
+
+
+## Só aparece quando alguém mexe o mouse, para não sair na live.
+func _por_tela_cheia() -> void:
+	if is_instance_valid(_tela_cheia):
+		return
+	_tela_cheia = _botao("Tela cheia", func() -> void: get_window().mode = Window.MODE_FULLSCREEN)
+	_tela_cheia.set_anchors_and_offsets_preset(PRESET_CENTER)
+	_tela_cheia.grow_horizontal = GROW_DIRECTION_BOTH
+	_tela_cheia.visible = false
+	add_child(_tela_cheia)
+
+
+func _input(e: InputEvent) -> void:
+	if telao and (e is InputEventMouseMotion or e is InputEventScreenTouch):
+		_mexeu = Time.get_ticks_msec()
 
 
 ## As três regras que a plateia está votando, com os votos ao vivo.
@@ -1436,10 +1619,12 @@ func _tela_jogo(m: Control) -> void:
 	var dono: bool = estado.eu == estado.dono
 	var juiz: bool = estado.eu == estado.juiz
 	var n := int(estado.lacunas)
-	var pronto := _estou_pronto()
+	var pronto := telao or _estou_pronto()
 
 	var titulo := ""
-	match fase:
+	match "telao" if telao else fase:
+		"telao":
+			titulo = _titulo_do_telao()
 		"passando":
 			titulo = "Carta separada. Esperando os outros." if pronto else "Escolhe uma carta para passar para %s" % _a_esquerda()
 		"votando":
@@ -1468,6 +1653,8 @@ func _tela_jogo(m: Control) -> void:
 		_reveladas = marca_virada
 	var escolhidas := []
 	var tam := Vector2(140, 198) if not retrato else Vector2(145, 203)
+	if telao:
+		tam = _tamanho_no_telao()
 	if fase in ["passando", "jogando"]:
 		for c in estado.mao:
 			var id := int(c.id)
@@ -1535,9 +1722,19 @@ func _tela_jogo(m: Control) -> void:
 		avisos.custom_minimum_size.x = 330
 		avisos.size_flags_horizontal = SIZE_SHRINK_BEGIN
 		topo.add_child(_vao())
+	var canto: Control
+	if telao and not retrato:
+		canto = _coluna(8)
+		canto.custom_minimum_size.x = 224
+		canto.size_flags_horizontal = SIZE_SHRINK_END
+		canto.size_flags_vertical = SIZE_SHRINK_BEGIN
+		canto.add_child(_qr_do_telao())
+		topo.add_child(canto)
 	if not estado.get("urna", []).is_empty():
 		var urna := _painel_urna()
-		if retrato:
+		if canto:
+			canto.add_child(urna)
+		elif retrato:
 			avisos.add_child(urna)
 			_faixas = avisos
 		else:
@@ -1568,9 +1765,14 @@ func _tela_jogo(m: Control) -> void:
 	var acoes := l
 	if retrato:
 		acoes = _linha(10)
-	acoes.add_child(sair)
+	if telao:
+		sair.free()
+		if retrato:
+			acoes.add_child(_qr_do_telao())
+	else:
+		acoes.add_child(sair)
 	var acao: Button
-	if not retrato and estado.config.get("plateia", true) and not da_plateia.is_empty():
+	if not telao and not retrato and estado.config.get("plateia", true) and not da_plateia.is_empty():
 		acoes.add_child(_botao_plateia())
 	if fase == "passando" and not pronto:
 		acao = _botao("Passar carta", _confirmar, true, selecao.size() == 1)
@@ -1591,8 +1793,9 @@ func _tela_jogo(m: Control) -> void:
 			acao.size_flags_horizontal = SIZE_EXPAND_FILL
 		acoes.add_child(acao)
 	pilha.add_child(l)
-	rolagem = _fileira(cartas, tam.y + (62 if legendas else 36))
-	pilha.add_child(rolagem)
+	if not telao or not cartas.is_empty():
+		rolagem = _fileira(cartas, tam.y + (62 if legendas else 36))
+		pilha.add_child(rolagem)
 	if retrato:
 		pilha.add_child(acoes)
 	_por_etiquetas()
@@ -1621,11 +1824,14 @@ func _tela_podio(m: Control) -> void:
 		v.add_child(_nome_na_carta(g.autor, false))
 		grupos.append(v)
 	var acoes := _linha(10)
-	acoes.add_child(_botao("Sair", _sair, false))
 	var dono: bool = estado.eu == estado.dono
-	var mandar := _botao("Mandar no grupo", _abrir_cartaz, not dono)
-	mandar.size_flags_horizontal = SIZE_EXPAND_FILL
-	acoes.add_child(mandar)
+	if telao:
+		acoes.add_child(_qr_do_telao("Quer jogar a próxima? Entra e levanta a mão."))
+	else:
+		acoes.add_child(_botao("Sair", _sair, false))
+		var mandar := _botao("Mandar no grupo", _abrir_cartaz, not dono)
+		mandar.size_flags_horizontal = SIZE_EXPAND_FILL
+		acoes.add_child(mandar)
 	var outra: Button
 	if dono:
 		outra = _botao("De novo" if retrato else "Jogar de novo", func() -> void: rede.enviar({"t": "denovo"}))

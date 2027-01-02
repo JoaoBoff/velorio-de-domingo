@@ -175,7 +175,25 @@ export class Sala {
     // Se o jogo estava parado, quem volta ganha o tempo inteiro.
     if (!j.online && this.parada()) this.marcarPrazo();
     j.online = true;
+    j.subindo = false;
     return j;
+  }
+
+  // Entre uma partida e outra, quem criou a sala chama alguém da plateia que levantou a mão.
+  // O lugar fica guardado enquanto o jogo abre no aparelho da pessoa.
+  chamar(id, pessoa) {
+    if (id !== this.dono) falha('Só quem criou a sala chama alguém.');
+    if (this.fase !== 'lobby') falha('Dá pra chamar alguém só antes de começar.');
+    if (!pessoa?.quer || !pessoa.online) falha('Essa pessoa já saiu da fila.');
+    const j = this.entrar(pessoa.nome);
+    j.online = false;
+    j.subindo = true;
+    return j;
+  }
+
+  pedirParaJogar(pessoa, sim) {
+    if (!['lobby', 'fim'].includes(this.fase)) falha('Espera a partida acabar.');
+    pessoa.quer = sim ? pessoa.quer || ++this.plateia.vez : 0;
   }
 
   desconectar(id) {
@@ -283,6 +301,7 @@ export class Sala {
       falha(`Faltam cartas de vocês: precisa de 5 perguntas e ${minimo} respostas (tem ${perguntas.length} e ${respostas.length}).`);
     }
     this.zerar();
+    for (const p of this.plateia.pessoas.values()) p.quer = 0;
     this.monte = embaralhar(respostas.map((c, i) => ({ id: i + 1, ...c })));
     this.descarte = [];
     this.todasPerguntas = perguntas;
@@ -594,8 +613,9 @@ export class Sala {
 
   // Cada pessoa recebe só o que pode ver: ninguém recebe a mão dos outros,
   // e os autores das respostas só aparecem depois da escolha.
-  estadoPara(id) {
-    const eu = this.achar(id);
+  // Sem id, é a tela de palco: vê a mesa toda e nenhuma mão.
+  estadoPara(id = 0) {
+    const eu = this.achar(id) ?? { mao: [] };
     const revelado = this.fase === 'resultado' || this.fase === 'fim';
     const soma = (campo) => this.jogadores.reduce((t, j) => t + j[campo].length, 0);
     const comNivel = (c) => ({ ...c, nivel: this.fama.nivelResposta(c) });
@@ -605,7 +625,7 @@ export class Sala {
       minimo: MIN_JOGADORES,
       baralhos: this.opcoes.map(({ id, nome, texto }) => ({ id, nome, texto })),
       nossas: { perguntas: soma('perguntas'), respostas: soma('respostas') },
-      jogadores: this.jogadores.map((j) => ({ id: j.id, nome: j.nome, figura: j.figura, robo: !!j.robo, pontos: j.pontos, online: j.online, jogou: this.jogadas.has(j.id), pronto: this.pronto(j), ganhou: this.ganhos.get(j.id) ?? 0 })),
+      jogadores: this.jogadores.map((j) => ({ id: j.id, nome: j.nome, figura: j.figura, robo: !!j.robo, subindo: !!j.subindo, pontos: j.pontos, online: j.online, jogou: this.jogadas.has(j.id), pronto: this.pronto(j), ganhou: this.ganhos.get(j.id) ?? 0 })),
       regras: REGRAS, tempos: TEMPOS,
       roleta: REGRAS.filter((r) => this.config.roleta.includes(r.id)), regra: this.regra, regraDaPlateia: this.regraDaPlateia,
       urna: this.plateia.regrasDaUrna(), restaUrna: this.plateia.espera(),
@@ -617,7 +637,7 @@ export class Sala {
       jogadas: ['julgando', 'votando'].includes(this.fase) || revelado
         ? this.ordem.filter((a) => this.jogadas.has(a)).map((a) => ({
             cartas: this.jogadas.get(a).map(({ texto, imagem }) => comNivel({ texto, imagem })),
-            ...((revelado || this.regra === 'aberta') && { autor: this.achar(a)?.nome ?? 'Quem saiu' }),
+            ...((revelado || (id && this.regra === 'aberta')) && { autor: this.achar(a)?.nome ?? 'Quem saiu' }),
             ...(revelado && { venceu: this.vencedores.includes(a), favorita: this.favorita === a }),
             ...(revelado && this.regra === 'mesa' && { votos: this.contarVotos(a) }),
           }))

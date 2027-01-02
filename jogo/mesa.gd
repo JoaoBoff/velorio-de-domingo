@@ -674,6 +674,7 @@ func ajustar(retrato: bool) -> void:
 			"inicio": [Vector3(0, 1.75, 6.2), Vector3(0, 0.95, 0), 32.0, Vector2(0, -0.72)],
 			"sala": [Vector3(0, 2.9, 6.0), Vector3(0, 0.6, 0), 38.0, Vector2(0, -1.05)],
 			"jogo": [Vector3(0, 3.3, 4.7), Vector3(0, 0.6, 0), 36.0, Vector2(0, -0.20)],
+			"telao": [Vector3(0, 3.3, 4.7), Vector3(0, 0.6, 0), 36.0, Vector2(0, -0.20)],
 			"editor": [Vector3(0, 2.3, 0.5), Vector3(0, 0.55, 0.1), 38.0, Vector2.ZERO],
 			"roleta": [Vector3(0, 2.5, 3.1), Vector3(0, 2.75, -1.5), 32.0, Vector2(0, -0.25)],
 			"podio": [Vector3(0, 1.9, 7.4), Vector3(0, 0.95, -0.4), 27.0, Vector2(0, -0.55)],
@@ -683,6 +684,8 @@ func ajustar(retrato: bool) -> void:
 			"inicio": [Vector3(0.0, 1.9, 6.9), Vector3(0, 1.22, 0), 33.0, Vector2(1.15, 0)],
 			"sala": [Vector3(0, 3.0, 8.4), Vector3(0, 0.95, 0), 36.0, Vector2(0.32, 0.12)],
 			"jogo": [Vector3(0, 3.1, 5.9), Vector3(0, 0.6, 0), 33.0, Vector2(-0.80, -0.40)],
+			# Com o QR code no canto e todo mundo sentado, a câmera recua.
+			"telao": [Vector3(0, 3.5, 7.0), Vector3(0, 0.6, 0), 33.0, Vector2(0.06, -0.52)],
 			"editor": [Vector3(0, 2.1, 0.35), Vector3(0, 0.55, 0.0), 40.0, Vector2.ZERO],
 			"roleta": [Vector3(0, 2.4, 3.9), Vector3(0, 2.75, -1.5), 32.0, Vector2(0, -0.05)],
 			"podio": [Vector3(0, 1.9, 7.4), Vector3(0, 0.95, -0.4), 32.0, Vector2(1.02, 0.50)],
@@ -714,7 +717,9 @@ func _por_objetos() -> void:
 
 
 func olhar(vista: String) -> void:
-	if vista == "jogo" and (_rodando or _no_podio):
+	if vista == "jogo" and _so_olha:
+		vista = "telao"
+	if vista in ["jogo", "telao"] and (_rodando or _no_podio):
 		vista = "roleta" if _rodando else "podio"
 	if vista == _vista:
 		return
@@ -1022,6 +1027,10 @@ func enfeitar() -> void:
 		_pessoas[id].no.segurar(MAO)
 
 
+## Na tela de palco ninguém joga deste lado da mesa.
+var _so_olha := false
+
+
 ## prazo: quando acaba o tempo da jogada, em ms no relógio deste aparelho.
 func mostrar(e: Dictionary, prazo := 0) -> void:
 	por_cenario(e.config.get("cenario", "circo"))
@@ -1031,7 +1040,9 @@ func mostrar(e: Dictionary, prazo := 0) -> void:
 	for j in e.jogadores:
 		figuras[int(j.id)] = int(j.figura)
 	# Na sala e no pódio a pessoa se vê. Na partida, ela é a câmera.
-	_sentar(ids.slice(eu + 1) + ids.slice(0, eu) if e.fase != "lobby" and not _no_podio else ids, figuras)
+	_so_olha = eu < 0
+	# A tela de palco vê todo mundo.
+	_sentar(ids.slice(eu + 1) + ids.slice(0, eu) if eu >= 0 and e.fase != "lobby" and not _no_podio else ids, figuras)
 	if _no_podio:
 		var ordem := ids.duplicate()
 		var pontos := {}
@@ -1095,7 +1106,7 @@ func mostrar(e: Dictionary, prazo := 0) -> void:
 ## Cartas indo de cada mão para a mão de quem está à esquerda.
 func _passar(quantas: int) -> void:
 	var minha := camera.global_position + Vector3(0, -1.0, -1.0)
-	var maos := [minha]
+	var maos := [] if _so_olha else [minha]
 	var ids := _pessoas.keys()
 	ids.sort_custom(func(a: Variant, b: Variant) -> bool: return _pessoas[a].angulo < _pessoas[b].angulo)
 	for id in ids:

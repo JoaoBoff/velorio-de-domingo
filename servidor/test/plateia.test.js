@@ -164,3 +164,97 @@ test('pela rede: fechar a plateia manda todo mundo embora e ninguém mais entra'
   assert.match((await erro).msg, /fechada/);
   srv.encerrar();
 });
+
+// Uma conexão em que cada espera começa onde a anterior parou.
+async function cliente(porta, primeira) {
+  const ws = new WebSocket(`ws://127.0.0.1:${porta}/ws`);
+  const msgs = [];
+  ws.on('message', (d) => msgs.push(JSON.parse(d)));
+  await new Promise((r) => ws.on('open', r));
+  const mandar = (m) => ws.send(JSON.stringify(m));
+  mandar(primeira);
+  const esperar = async (f) => { for (;;) { const i = msgs.findIndex(f); if (i >= 0) return msgs.splice(0, i + 1).at(-1); await new Promise((r) => setTimeout(r, 5)); } };
+  return { mandar, esperar };
+}
+
+test('a tela de palco vê a mesa toda e nenhuma mão', { timeout: 5_000 }, async () => {
+  const srv = criarServidor({ pasta: 'nao-existe', tempoRoleta: 0 });
+  await new Promise((r) => srv.listen(0, r));
+  const porta = srv.address().port;
+  const abrir = (m) => cliente(porta, m);
+  const ana = await abrir({ t: 'criar', nome: 'Ana' });
+  const { codigo } = await ana.esperar((m) => m.t === 'entrou');
+  const r = await fetch(`http://127.0.0.1:${porta}/tv/${codigo.toLowerCase()}`, { redirect: 'manual' });
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('location'), `/?palco=${codigo}`);
+
+  const tv = await abrir({ t: 'telao', codigo });
+  assert.match((await tv.esperar((m) => m.t === 'telao')).plateia.url, new RegExp(`/p/${codigo}$`));
+  tv.mandar({ t: 'iniciar' }); // a tela de palco não manda em nada
+  ana.mandar({ t: 'robo' }); ana.mandar({ t: 'robo' }); ana.mandar({ t: 'iniciar' });
+  const minha = await ana.esperar((m) => m.t === 'estado' && m.fase !== 'lobby');
+  const dela = await tv.esperar((m) => m.t === 'estado' && m.fase !== 'lobby');
+  assert.equal(minha.mao.length, 7);
+  assert.deepEqual(dela.mao, []);
+  assert.equal(dela.eu, 0);
+  assert.equal(dela.jogadores.length, 3);
+  const nada = await abrir({ t: 'telao', codigo: 'ZZZZ' });
+  await nada.esperar((m) => m.t === 'expirou');
+  srv.encerrar();
+});
+
+test('a tela de palco não mostra quem jogou cada carta nem com a regra "Sem segredo"', () => {
+  const s = montar(4, 'aberta');
+  s.iniciar(1);
+  jogarTodos(s);
+  assert.equal(s.fase, 'julgando');
+  assert.ok(s.estadoPara(s.juiz).jogadas.every((j) => j.autor));
+  assert.ok(s.estadoPara().jogadas.every((j) => !('autor' in j)));
+});
+
+test('subir ao palco: quem levantou a mão é chamado e senta na mesa', { timeout: 5_000 }, async () => {
+  const srv = criarServidor({ pasta: 'nao-existe', tempoSubir: 150 });
+  await new Promise((r) => srv.listen(0, r));
+  const abrir = (m) => cliente(srv.address().port, m);
+  const ana = await abrir({ t: 'criar', nome: 'Ana' });
+  const { codigo } = await ana.esperar((m) => m.t === 'entrou');
+  const bia = await abrir({ t: 'assistir', codigo, nome: 'Bia' });
+  const caio = await abrir({ t: 'assistir', codigo, nome: 'Caio' });
+  await bia.esperar((m) => m.t === 'sentou'); await caio.esperar((m) => m.t === 'sentou');
+  ana.mandar({ t: 'chamar', id: 1 }); // ainda sem a mão levantada
+  assert.match((await ana.esperar((m) => m.t === 'erro')).msg, /fila/);
+
+  bia.mandar({ t: 'quero', sim: true });
+  await ana.esperar((m) => m.t === 'plateia' && m.maos.length === 1);
+  caio.mandar({ t: 'quero', sim: true });
+  const { maos } = await ana.esperar((m) => m.t === 'plateia' && m.maos.length === 2);
+  assert.deepEqual(maos.map((x) => x[1]), ['Bia', 'Caio']);
+
+  ana.mandar({ t: 'chamar', id: maos[0][0] });
+  const { token } = await bia.esperar((m) => m.t === 'subiu');
+  const e = await ana.esperar((m) => m.t === 'estado' && m.jogadores.length === 2);
+  assert.deepEqual([e.jogadores[1].nome, e.jogadores[1].subindo, e.jogadores[1].online], ['Bia', true, false]);
+  const jogo = await abrir({ t: 'voltar', codigo, token });
+  await jogo.esperar((m) => m.t === 'entrou');
+  const f = await ana.esperar((m) => m.t === 'estado' && m.jogadores[1]?.online);
+  assert.equal(f.jogadores[1].subindo, false);
+
+  // Quem é chamado e não aparece perde o lugar; quem apareceu fica.
+  ana.mandar({ t: 'chamar', id: maos[1][0] });
+  await ana.esperar((m) => m.t === 'estado' && m.jogadores.length === 3);
+  const g = await ana.esperar((m) => m.t === 'estado' && m.jogadores.length === 2 && m.jogadores[1].online);
+  assert.equal(g.jogadores[1].nome, 'Bia');
+  srv.encerrar();
+});
+
+test('só dá para levantar a mão e chamar fora da partida', () => {
+  const s = montar(3);
+  const p = s.plateia.entrar('Bia');
+  s.pedirParaJogar(p, true);
+  assert.throws(() => s.chamar(2, p), /criou a sala/);
+  s.iniciar(1);
+  assert.equal(p.quer, 0);
+  assert.throws(() => s.pedirParaJogar(p, true), /acabar/);
+  p.quer = 1;
+  assert.throws(() => s.chamar(1, p), /antes de começar/);
+});

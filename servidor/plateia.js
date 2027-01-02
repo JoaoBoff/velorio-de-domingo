@@ -25,6 +25,7 @@ export class Plateia {
   constructor() {
     this.pessoas = new Map(); // id -> pessoa
     this.proximoId = 1;
+    this.vez = 0; // a ordem de quem levanta a mão
     this.urna = null; // a votação da próxima regra: { opcoes, votos, ate }
     this.favoritas = new Map(); // id -> autor da resposta que a pessoa mais gostou
   }
@@ -39,7 +40,7 @@ export class Plateia {
     const ocupados = new Set([...this.pessoas.values()].map((p) => p.lugar));
     let lugar = 0;
     while (ocupados.has(lugar)) lugar++;
-    const p = { id: this.proximoId++, token: randomUUID(), nome: final, lugar, vulto: randomInt(VULTOS), roupa: randomInt(ROUPAS), online: true, reagiu: 0 };
+    const p = { id: this.proximoId++, token: randomUUID(), nome: final, lugar, vulto: randomInt(VULTOS), roupa: randomInt(ROUPAS), online: true, reagiu: 0, quer: 0 };
     this.pessoas.set(p.id, p);
     return p;
   }
@@ -81,6 +82,9 @@ export class Plateia {
   contarUrna() {
     return this.urna?.opcoes.map((r) => [...this.urna.votos.values()].filter((v) => v === r).length) ?? [];
   }
+
+  // Quem levantou a mão para jogar a próxima partida, por ordem de chegada.
+  maos() { return [...this.pessoas.values()].filter((p) => p.quer && p.online).sort((a, b) => a.quer - b.quer); }
 
   // Devolve false se a pessoa está reagindo depressa demais.
   reagir(id, tipo) {
