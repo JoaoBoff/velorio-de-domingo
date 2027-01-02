@@ -5,6 +5,7 @@ extends Node3D
 
 const VULTOS := [preload("res://modelos/vulto_liso.obj"), preload("res://modelos/vulto_coque.obj"), preload("res://modelos/vulto_chapeu.obj"), preload("res://modelos/vulto_cheio.obj")]
 const BARRO := preload("res://sombreadores/barro.gdshader")
+const PAREDE := preload("res://sombreadores/parede.gdshader")
 const PALCO := preload("res://sombreadores/palco.gdshader")
 const MADEIRA := preload("res://sombreadores/madeira.gdshader")
 const PLATEIA := preload("res://sombreadores/plateia.gdshader")
@@ -26,6 +27,12 @@ const PASSA := Carta.IMAGEM / Carta.CORPO.size
 
 ## Altura e lado de cada degrau do modelo, já na escala do jogo.
 const DEGRAUS := [Vector3(0, 0.6525, 0), Vector3(-0.927, 0.441, 0), Vector3(0.927, 0.279, 0)]
+
+## O que muda de um cenário para o outro. A arquibancada, a mesa e o caixão são os mesmos.
+## A ordem é a do piso e da parede nos sombreadores.
+const CENARIOS := ["circo", "boteco", "capela"]
+const MURETAS := [[Color("5a2450"), Color("d9c3a0"), 40.0], [Color("1f6f86"), Color("f1dfb4"), 64.0], [Color("7d4f2a"), Color("d6a468"), 28.0]]
+const PECAS := ["", "bar", "altar"]
 
 ## Cria o Control de uma carta (dados, é_pergunta) para ela aparecer escrita na mesa.
 var fazer_face := Callable()
@@ -77,6 +84,13 @@ var _texto_pergunta := ""
 var _mostrou := ""
 var _fase := ""
 var roleta: RodaDaSorte
+var _cenario := 0
+var _lona: MeshInstance3D
+var _mureta: MeshInstance3D
+var _coroas: Node3D
+## Enfeites pendurados e a peça do fundo de cada cenário, feitos na primeira vez que aparecem.
+var _enfeites := [null, null, null]
+var _pecas := [null, null, null]
 var _rodando := false
 ## Os três primeiros estão no pódio, no lugar da mesa.
 var _no_podio := false
@@ -151,12 +165,12 @@ func _montar_circo() -> void:
 	tablado.radial_segments = 96
 	_peca(tablado, _palco, Vector3(0, -0.15, 0))
 	var fundo := {"cor": Color("5a2450"), "cor_listra": Color("d9c3a0")}
-	_fora(_torno([[2.76, 0.0], [2.76, 0.17], [2.80, 0.20], [2.98, 0.20], [3.02, 0.17], [3.02, -0.3]], 96), fundo.merged({"listras": 40.0}))
+	_mureta = _fora(_torno([[2.76, 0.0], [2.76, 0.17], [2.80, 0.20], [2.98, 0.20], [3.02, 0.17], [3.02, -0.3]], 96), fundo.merged({"listras": 40.0}))
 	_fora(_torno([[2.9, -0.3], [9.5, -0.3]], 48), {"cor": Color("3a2238")})
 	# Lona: parede e teto listrados.
-	_fora(_torno([[9.2, -0.3], [9.0, 2.7], [8.8, 3.1], [5.2, 4.6], [2.2, 6.3], [0.3, 8.0]], 96), fundo.merged({"listras": 26.0}))
+	_lona = _fora(_torno([[9.2, -0.3], [9.0, 2.7], [8.8, 3.1], [5.2, 4.6], [2.2, 6.3], [0.3, 8.0]], 96), fundo.merged({"listras": 26.0}))
 	_arquibancada()
-	_lampadas()
+	_enfeites[0] = _lampadas()
 
 	_letreiro = Node3D.new()
 	_letreiro.position = Vector3(0, 2.2, -2.64)
@@ -240,6 +254,8 @@ func _velorio() -> void:
 			pe.radial_segments = 10
 			_peca(pe, madeira, Vector3(x, 0.25, z), caixao)
 	_flores(caixao, Vector3(0, 0.95, -0.12), 0.0, 0.24, 30, [Color("fbfaf6"), Color("ffc233")], Basis.IDENTITY, 1.2)
+	_coroas = Node3D.new()
+	_funeral.add_child(_coroas)
 	for lado in [-1, 1]:
 		_coroa(Vector3(lado * 1.28, 0.0, 0.0), -lado * 0.35, ["Já foi tarde", "Saudade do wi-fi"][0 if lado < 0 else 1], [Color("c2402a"), Color("fbfaf6")] if lado < 0 else [Color("ffc233"), Color("a55fd6")])
 		var vara := CylinderMesh.new()
@@ -257,7 +273,7 @@ func _coroa(onde: Vector3, giro: float, frase: String, cores: Array) -> void:
 	var c := Node3D.new()
 	c.position = onde
 	c.rotation = Vector3(-0.12, giro, 0)
-	_funeral.add_child(c)
+	_coroas.add_child(c)
 	var aro := TorusMesh.new()
 	aro.inner_radius = 0.20
 	aro.outer_radius = 0.36
@@ -352,8 +368,8 @@ func _torno(perfil: Array, lados := 20, volta := TAU) -> ArrayMesh:
 
 
 ## Peça que só recebe a luz que vaza do palco.
-func _fora(malha: Mesh, valores: Dictionary) -> MeshInstance3D:
-	var p := _peca(malha, _material(PLATEIA, valores))
+func _fora(malha: Mesh, valores: Dictionary, pai: Node = self) -> MeshInstance3D:
+	var p := _peca(malha, _material(PLATEIA, valores), Vector3.ZERO, pai)
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return p
 
@@ -399,9 +415,12 @@ func _multidao(mm: MultiMesh, material: Material, pai: Node = self) -> void:
 	pai.add_child(m)
 
 
-## Varais de lâmpadas que descem do mastro até a parede da lona.
-func _lampadas() -> void:
+## Varais que descem do mastro até a parede, com lâmpadas e, no boteco, bandeirinhas.
+func _lampadas(bandeirinhas := false) -> Node3D:
+	var tudo := Node3D.new()
+	add_child(tudo)
 	var pontos := []
+	var panos := [[], [], [], []]
 	for v in 9:
 		var a := -PI / 2 + deg_to_rad(230.0) * (v / 8.0 - 0.5)
 		var alto := Vector3(cos(a) * 0.7, 4.9, sin(a) * 0.7)
@@ -412,10 +431,95 @@ func _lampadas() -> void:
 			var t := i / 24.0
 			var p := alto.lerp(baixo, t) - Vector3(0, sin(t * PI) * 0.85, 0)
 			fio.add_vertex(p)
-			if i % 2 == 1:
+			if i % (4 if bandeirinhas else 2) == 1:
 				pontos.append(p - Vector3(0, 0.05, 0))
-		_fora(fio.commit(), {"cor": Color("231425")})
-	_acender(pontos, 0.42)
+			elif bandeirinhas:
+				# Duas bandeirinhas por trecho, de frente para o meio da sala.
+				for k in 2:
+					var q := p - Vector3(0, 0.01, 0) + (baixo - alto).normalized() * (k * 0.15 - 0.07)
+					panos[(i + k + v) % 4].append(Transform3D(Basis(Vector3.UP, -a + sin(i * 3.0 + k) * 0.25), q))
+		_fora(fio.commit(), {"cor": Color("231425")}, tudo)
+	_acender(pontos, 0.42, tudo)
+	if bandeirinhas:
+		var s := SurfaceTool.new()
+		s.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var q := [Vector3(-0.07, 0, 0), Vector3(0.07, 0, 0), Vector3(0.07, -0.19, 0), Vector3(0, -0.13, 0), Vector3(-0.07, -0.19, 0)]
+		for k in [0, 1, 3, 1, 2, 3, 0, 3, 4]:
+			s.set_normal(Vector3.BACK)
+			s.add_vertex(q[k])
+		var malha := s.commit()
+		for c in 4:
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = malha
+			mm.instance_count = panos[c].size()
+			for i in panos[c].size():
+				mm.set_instance_transform(i, panos[c][i])
+			_multidao(mm, _material(PLATEIA, {"cor": Color(["c1362c", "efb62c", "f3ead6", "2d8ca8"][c])}), tudo)
+	return tudo
+
+
+## Lustres da capela: aros de madeira dourada com velas, pendurados do teto.
+func _lustres() -> Node3D:
+	var tudo := Node3D.new()
+	add_child(tudo)
+	var pontos := []
+	for l in [[Vector3(-2.9, 3.35, -1.9), 0.62], [Vector3(2.9, 3.35, -1.9), 0.62], [Vector3(-5.0, 3.5, 0.9), 0.7], [Vector3(5.0, 3.5, 0.9), 0.7], [Vector3(0, 4.1, -4.6), 0.8]]:
+		var aro := TorusMesh.new()
+		aro.inner_radius = l[1] - 0.035
+		aro.outer_radius = l[1] + 0.035
+		aro.rings = 40
+		aro.ring_segments = 10
+		_fora(aro, {"cor": Color("e0ac3c")}, tudo).position = l[0]
+		var fio := SurfaceTool.new()
+		fio.begin(Mesh.PRIMITIVE_LINES)
+		for k in 3:
+			var a := k * TAU / 3
+			fio.add_vertex(l[0] + Vector3(cos(a), 0, sin(a)) * l[1])
+			fio.add_vertex(l[0] + Vector3(0, 0.9, 0))
+		fio.add_vertex(l[0] + Vector3(0, 0.9, 0))
+		fio.add_vertex(l[0] + Vector3(0, 4.0, 0))
+		_fora(fio.commit(), {"cor": Color("231425")}, tudo)
+		for k in 8:
+			var a := k * TAU / 8 + 0.2
+			var p: Vector3 = l[0] + Vector3(cos(a), 0, sin(a)) * l[1]
+			_fora(_torno([[0.028, 0.0], [0.026, 0.15], [0.0, 0.16]], 8), {"cor": Color("f3ead6")}, tudo).position = p
+			pontos.append(p + Vector3(0, 0.20, 0))
+	_acender(pontos, 0.34, tudo)
+	return tudo
+
+
+## Troca o lugar da festa: circo, boteco ou capela.
+func por_cenario(nome: String) -> void:
+	var qual := maxi(0, CENARIOS.find(nome))
+	if qual == _cenario:
+		return
+	_cenario = qual
+	_palco.set_shader_parameter("piso", qual)
+	var m: Array = MURETAS[qual]
+	for k in 3:
+		_mureta.material_override.set_shader_parameter(["cor", "cor_listra", "listras"][k], m[k])
+	_lona.material_override = _material(PLATEIA, {"cor": MURETAS[0][0], "cor_listra": MURETAS[0][1], "listras": 26.0}) if qual == 0 else _material(PAREDE, {"tipo": qual})
+	if not _enfeites[qual]:
+		_enfeites[qual] = _lampadas(true) if qual == 1 else _lustres()
+	_coroas.visible = qual != 1
+	if qual > 0 and not _pecas[qual]:
+		_pecas[qual] = Node3D.new()
+		_funeral.add_child(_pecas[qual])
+		_trazer(_pecas[qual], PECAS[qual])
+	for i in 3:
+		if _enfeites[i]:
+			_enfeites[i].visible = i == qual
+		if _pecas[i]:
+			_pecas[i].visible = i == qual
+
+
+func _trazer(onde: Node3D, peca: String) -> void:
+	onde.scale = Vector3.ONE * Boneco.ESCALA
+	onde.position = Vector3(0, 0, -0.38)
+	var cena: PackedScene = await Figuras.peca(peca, self)
+	if cena:
+		onde.add_child(cena.instantiate())
 
 
 func _acender(pontos: Array, tamanho: float, pai: Node = self) -> void:
@@ -578,7 +682,7 @@ func ajustar(retrato: bool) -> void:
 		p.no.transform = _assento(p.angulo)
 	if _no_podio:
 		_por_no_podio(_ordem_do_podio)
-	_funeral.position = Vector3(0, 0, -2.5)
+	_funeral.position = Vector3(0, 0, -2.3)
 	_funeral.scale = Vector3.ONE * (1.0 if not retrato else 0.82)
 	_por_objetos()
 	if _vista != "":
@@ -862,6 +966,7 @@ func acima_de(id: Variant) -> Vector2:
 
 ## Mesa de enfeite para a tela inicial.
 func enfeitar() -> void:
+	por_cenario("circo")
 	_limpar_rodada()
 	_rodada = -1
 	_sentar(["a", "b", "c", "d", "e"], {"a": 6, "b": 0, "c": 12, "d": 9, "e": 8})
@@ -872,6 +977,7 @@ func enfeitar() -> void:
 
 ## prazo: quando acaba o tempo da jogada, em ms no relógio deste aparelho.
 func mostrar(e: Dictionary, prazo := 0) -> void:
+	por_cenario(e.config.get("cenario", "circo"))
 	var ids: Array = e.jogadores.map(func(j: Dictionary) -> int: return int(j.id))
 	var eu := ids.find(int(e.eu))
 	var figuras := {}

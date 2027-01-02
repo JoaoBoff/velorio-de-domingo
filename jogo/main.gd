@@ -1092,6 +1092,7 @@ func _tela_ajustes(m: Control) -> void:
 	a.add_child(_texto("Ajustes da partida", 32 if retrato else 48, PAPEL, true))
 	var f := _folha(10)
 	a.add_child(f[0])
+	f[1].add_child(_opcoes("Cenário", [["circo", "Circo"], ["boteco", "Boteco"], ["capela", "Capela"]], estado.config.get("cenario", "circo"), "cenario", dono))
 	f[1].add_child(_opcoes("Pontos para vencer", [[3, "3"], [5, "5"], [7, "7"], [10, "10"]], int(estado.config.meta), "meta", dono))
 	f[1].add_child(_opcoes("Segundos por jogada", estado.tempos.map(func(t: float) -> Array: return [int(t), str(int(t))]), int(estado.config.tempo), "tempo", dono))
 	f[1].add_child(_texto("Com mais de 4 respostas na mesa, quem julga ganha 3 segundos por resposta a mais.", 15, APAGADO))
