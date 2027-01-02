@@ -3,7 +3,7 @@ extends Control
 ## Animação de quando uma carta vira única ou lendária: ela vira de costas no meio da tela e, num clarão, volta no nível novo.
 ## Some sozinha; um toque fecha antes.
 
-const FONTE := preload("res://fontes/sansita.woff2")
+const FONTE := preload("res://fontes/zilla-slab.woff2")
 const ESTOURO := preload("res://sombreadores/estouro.gdshader")
 const ESPERA := 1.1
 const LEITURA := 2.6

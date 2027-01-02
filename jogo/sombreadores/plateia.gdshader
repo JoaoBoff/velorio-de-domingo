@@ -51,7 +51,8 @@ void fragment() {
 	if (dot(n, (INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz) < 0.0) n = -n;
 	float frente = pow(0.5 + 0.5 * dot(n, ate / d), 2.0);
 	float vaza = 1.0 / (1.0 + pow(d * 0.27, 3.0));
-	vec3 luz = vec3(0.16, 0.12, 0.20) + vec3(1.5, 0.95, 0.62) * frente * vaza;
+	vec3 luz = vec3(0.24, 0.18, 0.24) + vec3(1.9, 1.3, 0.9) * frente * vaza;
+	if (gente > 0.5) luz = vec3(0.19, 0.14, 0.21) + vec3(1.6, 1.02, 0.68) * frente * vaza;
 	if (gente > 0.5) {
 		// Gente no escuro: o volume quase some e as lâmpadas do varal desenham cabeça e ombros.
 		vec3 olhar = (INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz;

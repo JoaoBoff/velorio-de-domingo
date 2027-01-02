@@ -4,11 +4,11 @@ extends Control
 
 const LADO := 46.0
 const PRESSA := 5
-const TINTA := Color("1f1a20")
-const PAPEL := Color("fbfaf6")
-const CERVEJA := Color("ffc233")
-const BRASA := Color("c2402a")
-const FONTE := preload("res://fontes/sansita.woff2")
+const TINTA := Color("231a1c")
+const PAPEL := Color("f6ecd6")
+const CERVEJA := Color("efb62c")
+const BRASA := Color("c1362c")
+const FONTE := preload("res://fontes/zilla-slab.woff2")
 
 var prazo: int
 ## O tempo inteiro da jogada, em ms.

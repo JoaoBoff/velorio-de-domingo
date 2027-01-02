@@ -625,7 +625,7 @@ test('cada boneco tem o seu arquivo para o navegador baixar', async () => {
   const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'bonecos-'));
   fs.cpSync(new URL('../public/bonecos', import.meta.url), path.join(pasta, 'bonecos'), { recursive: true });
   const nomes = fs.readdirSync(path.join(pasta, 'bonecos'));
-  assert.equal(nomes.length, FIGURAS + 5, 'os bonecos, mais a roleta, a roda, o pódio, o bar e o altar');
+  assert.equal(nomes.length, FIGURAS + 11, 'os bonecos, mais a roleta, a roda, o pódio e as peças dos cenários');
   const srv = criarServidor({ tempoRevelar: 5, pasta });
   await new Promise((ok) => srv.listen(0, ok));
   try {

@@ -72,7 +72,7 @@ vec3 capela(float volta, float aa) {
 		return mix(OURO, c, smoothstep(0.045 - d, 0.045 + d, nervo));
 	}
 	// Parede caiada, com um vitral em arco entre uma nervura e outra.
-	vec3 c = OSSO * vec3(1.35, 1.15, 0.95) * (0.85 + 0.35 * ruido(vec2(volta * 180.0, y * 4.0)));
+	vec3 c = OSSO * vec3(1.35, 1.15, 0.95) * (0.94 + 0.07 * ruido(vec2(volta * 90.0, y * 2.0)) + 0.08 * ruido(vec2(volta * 700.0, y * 17.0)));
 	float base = 2.55;
 	float dentro = y < base ? abs(x) - 0.55 : length(vec2(x, (y - base) * 1.25)) - 0.55;
 	if (dentro < 0.0) {
@@ -97,5 +97,5 @@ void fragment() {
 	if (dot(n, (INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz) < 0.0) n = -n;
 	float frente = pow(0.5 + 0.5 * dot(n, ate / d), 2.0);
 	float vaza = 1.0 / (1.0 + pow(d * 0.27, 3.0));
-	ALBEDO = c * (vec3(0.16, 0.12, 0.20) + vec3(1.5, 0.95, 0.62) * frente * vaza);
+	ALBEDO = c * (vec3(0.26, 0.20, 0.25) + vec3(2.0, 1.35, 0.95) * frente * vaza);
 }

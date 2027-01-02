@@ -139,9 +139,7 @@ func _letra(pai: Control, texto: String, tam: int, cor: Color, centro: Vector2, 
 	l.add_theme_font_size_override("font_size", tam)
 	l.add_theme_color_override("font_color", cor)
 	if placa:
-		var s := Recorte.novo(CREME, 10, tam * 0.16, 1.6, 0.4)
-		s.contorno = TINTA
-		s.grossura = 4.0
+		var s := Placa.nova("creme", tam * 0.16 + 6.0)
 		s.content_margin_left = tam * 0.5
 		s.content_margin_right = tam * 0.5
 		l.add_theme_stylebox_override("normal", s)

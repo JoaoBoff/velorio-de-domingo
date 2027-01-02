@@ -11,7 +11,7 @@ const VOLTAS := 5
 const TINTA := Color("1f1a20")
 const PAPEL := Color("fbfaf6")
 const CERVEJA := Color("ffc233")
-const FONTE := preload("res://fontes/sansita.woff2")
+const FONTE := preload("res://fontes/zilla-slab.woff2")
 
 var regras: Array
 var sorteada := 0
