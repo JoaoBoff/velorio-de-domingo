@@ -63,4 +63,6 @@ void fragment() {
 	vec3 olhar = (INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz;
 	float borda = pow(1.0 - clamp(dot(n, olhar), 0.0, 1.0), 2.5) * smoothstep(0.0, 0.8, n.y);
 	ALBEDO = c * luz + vec3(0.55, 0.28, 0.14) * borda * (0.15 + 0.5 * vaza);
+	// Quem está colado na câmera vira só silhueta: emoldura o palco e não mostra que o molde é simples.
+	ALBEDO *= mix(0.10, 1.0, smoothstep(2.6, 5.2, length(VERTEX)));
 }
