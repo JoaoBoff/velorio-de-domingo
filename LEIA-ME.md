@@ -78,7 +78,12 @@ Quem assiste entra pelo QR code da sala (ou pelo botão **Plateia**), de graça 
 - Enquanto a mesa decide, ela vota na **favorita**, que ganha 1 ponto a mais. No empate, sorteio. O voto só aparece depois da escolha.
 - **Vaia, aplauso, risada, tomate e flor** aparecem na hora. O tomate e a flor vão em quem venceu, em quem está julgando ou em alguém da mesa.
 - Cada pessoa vira um vulto com nome na arquibancada (`jogo/arquibancada.gd`), até 200. Quem cai tem o lugar guardado por 1 minuto.
+- **Subir ao palco**: fora da partida, a pessoa aperta "Quero jogar a próxima". Quem criou a sala vê a fila e chama. O jogo abre no aparelho de quem foi chamado, com o lugar já garantido por 2 minutos (`tempoSubir`). Com a mesa cheia, a pessoa toma o lugar de um robô.
 - Quem criou a sala pode fechar a plateia em **Ajustes**.
+
+### Tela de palco
+
+`/tv/CÓDIGO` (ou `/?palco=CÓDIGO`, ou o botão dentro de **Plateia**) abre a mesa 3D para a TV ou para a live, com o QR code no canto. O servidor não manda a mão de ninguém para ela, e quem jogou cada carta só aparece depois da escolha. Ela não manda em nada na sala. Até 4 por sala.
 
 As regras estão em `servidor/plateia.js`.
 

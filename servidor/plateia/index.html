@@ -78,7 +78,7 @@ const codigo = location.pathname.split('/')[2].toUpperCase();
 const CHAVE = 'plateia-' + codigo;
 const ROUPAS = ['vermelha', 'amarela', 'azul', 'verde', 'rosa', 'creme'];
 const VULTOS = ['de cabeça descoberta', 'de coque', 'de chapéu', 'de cabelo cheio'];
-let ws, e = null, eu = null, voto = -1, regra = null, urna = [], favoritas = 0, total = 0, fim = 0, fimUrna = 0, vez = '', espera = 1000, parado = false;
+let ws, e = null, eu = null, voto = -1, regra = null, urna = [], favoritas = 0, total = 0, fim = 0, fimUrna = 0, mao = false, vez = '', espera = 1000, parado = false;
 // O navegador pode bloquear o armazenamento; aí a pessoa só perde o lugar se recarregar.
 const guardar = (v) => { try { localStorage.setItem(CHAVE, JSON.stringify(v)); } catch {} };
 let salvo = {}; try { salvo = JSON.parse(localStorage.getItem(CHAVE)) ?? {}; } catch {}
@@ -108,12 +108,15 @@ function receber(m) {
   if (m.t === 'sentou') { eu = m; salvo = { nome: m.nome, token: m.token }; guardar(salvo); }
   else if (m.t === 'nome') telaNome();
   else if (m.t === 'acabou') { parado = true; telaRecado('Aqui não tem velório.', 'A sala acabou ou a plateia foi fechada. Pede um convite novo.'); }
+  else if (m.t === 'subiu') subir(m);
   else if (m.t === 'erro') { avisar(m.msg); if (!eu) telaNome(); }
   else if (m.t === 'total') { total = m.total; contar(); }
   else if (m.t === 'urna') { urna = m.votos; favoritas = m.favoritas; pintarUrna(); }
   else if (m.t === 'palco') {
     const agora = m.rodada + m.fase;
     if (agora !== vez) { vez = agora; voto = -1; regra = null; if (m.fase === 'resultado') urna = []; if (m.fase === 'julgando' || m.fase === 'votando') favoritas = 0; scrollTo(0, 0); }
+    if (m.fase !== 'lobby' && m.fase !== 'fim') mao = false;
+    if ('levantada' in m) mao = m.levantada;
     if ('meuVoto' in m) { voto = m.meuVoto; regra = m.minhaRegra; }
     e = m; total = m.total; fim = performance.now() + m.resta; fimUrna = performance.now() + m.restaUrna;
     desenhar();
@@ -132,6 +135,17 @@ function telaNome() {
     el('p', { class: 'leve' }, 'Humor pesado, para maiores de 18 anos. Teu nome aparece para quem está jogando.'));
 }
 function telaRecado(titulo, texto) { $('reacoes').hidden = true; $('tela').replaceChildren(el('h1', {}, titulo), el('p', {}, texto)); }
+// Chamaram para jogar: o jogo 3D abre nesta mesma aba, já com o lugar na mesa.
+function subir(m) {
+  parado = true;
+  try { localStorage.removeItem(CHAVE); sessionStorage.setItem('velorio', JSON.stringify({ t: 'voltar', codigo: m.codigo, token: m.token })); } catch {}
+  const ir = () => { location.href = '/?sala=' + m.codigo; };
+  telaRecado('Te chamaram para a mesa!', 'O jogo está abrindo. Ele é maior que esta página e pode demorar um pouco.');
+  $('tela').append(el('button', { class: 'forte', onclick: ir }, 'Subir ao palco'));
+  setTimeout(ir, 2500);
+}
+const blocoSubir = () => el('button', { class: mao ? '' : 'forte', 'aria-pressed': String(mao), onclick: () => { mao = !mao; mandar({ t: 'quero', sim: mao }); desenhar(); } },
+  mao ? 'Tua mão está levantada. Toca para baixar' : 'Quero jogar a próxima');
 function contar() { $('total').textContent = total ? total + ' na plateia' : ''; }
 
 function pergunta(respostas = []) {
@@ -158,6 +172,7 @@ function desenhar() {
   if (f === 'lobby') {
     partes.push(el('h1', {}, 'O velório já vai começar'),
       el('p', {}, `Tu é o vulto ${VULTOS[eu.vulto]} e roupa ${ROUPAS[eu.roupa]}. Procura teu nome na arquibancada.`),
+      blocoSubir(), mao && el('p', {}, 'Agora é com quem criou a sala. Se te chamarem, o jogo abre aqui.'),
       el('p', { class: 'leve' }, 'Na mesa: ' + e.jogadores.map((j) => j.nome).join(', ') + '.'));
   } else if (f === 'passando' || f === 'jogando') {
     partes.push(pergunta(), faixaRegra(), relogio('relogio'),
@@ -169,7 +184,7 @@ function desenhar() {
     const v = e.jogadas.find((j) => j.venceu);
     if (f === 'fim') {
       const c = e.jogadores.filter((j) => j.pontos >= e.meta).map((j) => j.nome);
-      partes.push(el('h1', {}, `${c.join(' e ')} ${c.length > 1 ? 'venceram' : 'venceu'} o velório!`));
+      partes.push(el('h1', {}, `${c.join(' e ')} ${c.length > 1 ? 'venceram' : 'venceu'} o velório!`), blocoSubir(), mao && el('p', {}, 'Agora é com quem criou a sala. Se te chamarem, o jogo abre aqui.'));
     }
     if (e.urna.length) partes.push(blocoUrna());
     if (v) partes.push(pergunta(v.cartas));
