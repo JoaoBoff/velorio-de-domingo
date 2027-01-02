@@ -1,0 +1,21 @@
+[package]
+name = "velorio"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "O que o Velório de Domingo para PC precisa fora do Godot: Steam e voz."
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Com linhas: a voz roda fora da linha do jogo (jogo/voz.gd).
+godot = { version = "0.5.6", features = ["experimental-threads"] }
+steamworks = "0.13"
+opus = "0.4"
+nnnoiseless = { version = "0.5", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

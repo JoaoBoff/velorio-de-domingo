@@ -26,15 +26,17 @@ const PERGUNTA := 287.0
 const MAX_TEXTO := 140
 const MAX_IMAGENS := 60
 const MAX_CARTAS := 200
+const SEM_PLATEIA := {"canal": "", "total": 0, "gente": [], "fila": []}
 const LETREIRO := preload("res://fontes/sansita.woff2")
 const FONTE_TITULO := preload("res://fontes/zilla-slab.woff2")
 
 var rede: Rede
 var tela := "inicio"
 var estado := {}
-## Quem assiste: {total, gente}. E o endereço da plateia: {url, qr}.
-var plateia := {"total": 0, "gente": []}
-var da_plateia := {}
+## Quem assiste pela Twitch: {canal, nome, conta, enquete, total, gente, fila}.
+var plateia := SEM_PLATEIA
+## Se este servidor tem registro na Twitch, e dá para entrar com a conta de quem faz a live.
+var tem_conta := false
 ## Tela de palco: a mesa para a TV ou para a live. Só olha, e não mostra a mão de ninguém.
 var telao := false
 var _tela_cheia: Button
@@ -42,11 +44,13 @@ var _mexeu := -9999
 var _tocou := 0
 var _em_volta := []
 var _urna := []
+var _favoritas := 0
 ## O que fica no alto da tela do celular durante a votação, para as plaquinhas não irem para trás.
 var _faixas: Control
 var selecao: Array[int] = []
 ## Perguntas são textos. Respostas são {"texto", "imagem"}, onde imagem é o hash do arquivo ou "".
-var minhas := {"nome": "", "perguntas": [], "respostas": [], "figura": -1.0, "som": -1.0, "codigo": "", "chave": ""}
+var minhas := {"nome": "", "perguntas": [], "respostas": [], "figura": -1.0, "som": -1.0, "codigo": "", "chave": "",
+	"volumes": {}, "pessoas": {}, "voz": {"modo": "tecla", "aparelho": "", "ganho": 1.0}, "twitch": {}, "oficina": {}}
 var aba := "respostas"
 var rascunho := {"respostas": "", "perguntas": ""}
 var rascunho_imagem := ""
@@ -65,6 +69,11 @@ var retrato := false
 var _largura := 0.0
 
 var mesa: Mesa
+var voz: Voz
+## Microfone, gestos e som. Não é refeito com a tela, para o dedo poder segurar o microfone.
+var ferramentas: BoxContainer
+var _vaga: Control
+var _salvar_em := 0
 var veu: ColorRect
 var etiquetas: Control
 var palco: MarginContainer
@@ -111,6 +120,11 @@ var _medindo_desde := 0
 func _ready() -> void:
 	_carregar()
 	add_child(Som.new())
+	voz = Voz.new()
+	voz.modo = minhas.voz.get("modo", "tecla")
+	voz.aparelho = minhas.voz.get("aparelho", "")
+	voz.ganho = minhas.voz.get("ganho", 1.0)
+	add_child(voz)
 	_ajustar_som()
 	mouse_filter = MOUSE_FILTER_IGNORE
 	mesa = Mesa.new()
@@ -140,6 +154,7 @@ func _ready() -> void:
 	palco.set_anchors_preset(PRESET_FULL_RECT)
 	palco.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(palco)
+	_por_ferramentas()
 	cortina = ColorRect.new()
 	cortina.color = Color(Teatro.FUNDO.darkened(0.5), 0.0)
 	cortina.set_anchors_preset(PRESET_FULL_RECT)
@@ -160,6 +175,7 @@ func _ready() -> void:
 	add_child(aviso)
 
 	rede = Rede.new()
+	Som.endereco = rede.url_http()
 	rede.recebeu.connect(_ao_receber)
 	rede.mudou.connect(_ao_mudar_conexao)
 	if OS.has_feature("web"):
@@ -178,6 +194,7 @@ func _ready() -> void:
 		if not rede.retomada.is_empty():
 			tela = "sala"
 	add_child(rede)
+	add_child(Oficina.new(self))
 	get_window().size_changed.connect(_ajustar)
 	_ajustar()
 	_desenhar()
@@ -192,6 +209,9 @@ func _process(d: float) -> void:
 		_ao_acabar_tempo()
 	_bater_relogio()
 	_mover_etiquetas()
+	_mover_ferramentas()
+	if _salvar_em > 0 and Time.get_ticks_msec() > _salvar_em:
+		_salvar()
 	if telao:
 		_passear(d)
 
@@ -261,8 +281,9 @@ func _ao_mudar_conexao(ok: bool) -> void:
 func _ao_receber(m: Dictionary) -> void:
 	match m.t:
 		"entrou":
-			da_plateia = m.get("plateia", {})
-			_sentar_plateia({"total": 0, "gente": []})
+			tem_conta = m.get("conta", false)
+			_sentar_plateia(SEM_PLATEIA)
+			voz.entrar(rede.url(), m.codigo, m.token)
 			rede.retomada = {"t": "voltar", "codigo": m.codigo, "token": m.token}
 			_guardar_sessao(JSON.stringify(rede.retomada))
 			_tentativas.clear()
@@ -271,7 +292,6 @@ func _ao_receber(m: Dictionary) -> void:
 				tela = "sala"
 		"telao":
 			telao = true
-			da_plateia = m.plateia
 			rede.retomada = {"t": "telao", "codigo": m.codigo}
 			estado = {}
 			tela = "sala"
@@ -282,6 +302,7 @@ func _ao_receber(m: Dictionary) -> void:
 		"outra_aba":
 			rede.retomada = {}
 			estado = {}
+			voz.sair()
 			_por_no_podio(false)
 			if is_instance_valid(roleta):
 				roleta.queue_free()
@@ -306,17 +327,40 @@ func _ao_receber(m: Dictionary) -> void:
 			_sentar_plateia(m)
 			if (antes_n == 0) != (int(m.total) == 0) or estado.get("fase") == "lobby":
 				_redesenhar()
+			if is_instance_valid(Janela.aberta) and Janela.aberta is PainelTwitch:
+				Janela.aberta.remontar()
+		"twitch":
+			if m.has("chave"):
+				minhas.twitch.chave = m.chave
+				_salvar()
+			elif is_instance_valid(Janela.aberta) and Janela.aberta is PainelTwitch:
+				Janela.aberta.chegou(m)
+		"fila":
+			if is_instance_valid(Janela.aberta) and Janela.aberta is PainelFila:
+				Janela.aberta.chegou(m)
+		"subiu":
+			rede.retomada = {"t": "voltar", "codigo": m.codigo, "token": m.token}
+			if is_instance_valid(Janela.aberta):
+				Janela.aberta.queue_free()
+			rede.enviar(rede.retomada)
+			_avisar("É tua vez! Tu senta na mesa agora.")
+		"gesto":
+			_ver_gesto(int(m.de), int(m.n))
 		"reacoes":
 			if not veu.visible and not (is_instance_valid(roleta) and not roleta.is_queued_for_deletion()):
 				mesa.reagir(m.lista)
 		"urna":
 			_urna = m.votos
+			_favoritas = int(m.get("favoritas", 0))
 			_contar_urna()
 		"estado":
 			var antes: Dictionary = estado
 			estado = m
 			_ajustar_som()
 			_soar(antes)
+			for j in m.jogadores:
+				if not voz.volumes.has(int(j.id)) and minhas.pessoas.has(j.nome):
+					voz.regular(int(j.id), float(minhas.pessoas[j.nome]))
 			for j in m.jogadores:
 				if j.id == m.eu and j.figura != minhas.figura:
 					minhas.figura = j.figura
@@ -327,6 +371,7 @@ func _ao_receber(m: Dictionary) -> void:
 				selecao.clear()
 				trocando = false
 				_urna = []
+				_favoritas = 0
 			elif trocando and (m.trocou or _estou_pronto()):
 				selecao.clear()
 				trocando = false
@@ -428,8 +473,12 @@ func _voltar_ao_inicio() -> void:
 	if is_instance_valid(_tela_cheia):
 		_tela_cheia.queue_free()
 	estado = {}
+	voz.sair()
+	voz.volumes.clear()
+	if is_instance_valid(Janela.aberta):
+		Janela.aberta.queue_free()
 	Som.fundo(false)
-	_sentar_plateia({"total": 0, "gente": []})
+	_sentar_plateia(SEM_PLATEIA)
 	_por_no_podio(false)
 	_envios.clear()
 	_texturas.clear()
@@ -462,7 +511,13 @@ func _carregar() -> void:
 		return {"texto": c, "imagem": ""} if c is String else {"texto": str(c.get("texto", "")), "imagem": str(c.get("imagem", ""))})
 
 
+## Para as réguas, que mudam dezenas de vezes por segundo.
+func _salvar_logo() -> void:
+	_salvar_em = Time.get_ticks_msec() + 600
+
+
 func _salvar() -> void:
+	_salvar_em = 0
 	var f := FileAccess.open(ARQUIVO, FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify(minhas))
@@ -472,6 +527,9 @@ func _salvar() -> void:
 # --- Imagens ----------------------------------------------------------------
 
 func _arquivo_imagem(id: String) -> String:
+	# As fotos de um baralho da oficina ficam na pasta da Steam.
+	if Oficina.no and Oficina.no.fotos.has(id):
+		return Oficina.no.fotos[id]
 	return PASTA_IMAGENS + id + ".jpg"
 
 
@@ -930,6 +988,7 @@ func _desenhar() -> void:
 		palco.remove_child(f)
 		f.queue_free()
 	_esvaziar(etiquetas)
+	_vaga = null
 	var m := MarginContainer.new()
 	m.mouse_filter = MOUSE_FILTER_IGNORE
 	for lado in ["left", "right", "top", "bottom"]:
@@ -1001,6 +1060,8 @@ func _etiqueta(j: Dictionary) -> Control:
 	p.mouse_filter = MOUSE_FILTER_IGNORE
 	var s := _papelzinho(juiz)
 	p.add_theme_stylebox_override("panel", s)
+	p.draw.connect(_ondas.bind(p))
+	p.set_meta("id", int(j.id))
 	var l := _linha(7)
 	p.add_child(l)
 	var cheia: bool = retrato and estado.jogadores.size() > 7
@@ -1049,6 +1110,8 @@ func _mover_etiquetas() -> void:
 		fim -= 350
 	elif not retrato and not estado.is_empty() and (telao or not estado.get("urna", []).is_empty()):
 		fim -= 238
+	if is_instance_valid(_vaga) and ferramentas.vertical and (retrato or not no_podio):
+		fim -= 60
 	# No pódio, o nome de quem venceu a noite ocupa o topo.
 	var teto := 68.0 if no_podio else 4.0
 	if is_instance_valid(_faixas) and not _faixas.is_queued_for_deletion():
@@ -1127,7 +1190,21 @@ func _tela_inicio(m: Control) -> void:
 	l.add_child(c)
 	l.add_child(_botao("Entrar", func() -> void: _entrar("entrar"), codigo_digitado != ""))
 	v.add_child(l)
-	v.add_child(_botao("Minhas cartas (%d)" % _total_minhas(), _abrir_editor, false))
+	v.add_child(_botao("Entrar pela live", func() -> void: _abrir(PainelFila.new(self)), false))
+	var k := _linha()
+	var cartas := _botao("Minhas cartas (%d)" % _total_minhas(), _abrir_editor, false)
+	cartas.size_flags_horizontal = SIZE_EXPAND_FILL
+	k.add_child(cartas)
+	var som := BotaoIcone.new("som")
+	som.pressed.connect(func() -> void: _abrir(PainelSom.new(self)))
+	k.add_child(som)
+	v.add_child(k)
+
+
+## Mostra um painel por cima de tudo, menos do aviso.
+func _abrir(j: Janela) -> void:
+	add_child(j)
+	move_child(aviso, -1)
 
 
 func _entrar(tipo: String) -> void:
@@ -1155,7 +1232,7 @@ func _tela_lobby(m: Control) -> void:
 	var fa := _folha(4 if retrato else 8)
 	var fb := _folha(8 if retrato else 10)
 	caixa.add_child(fa[0])
-	caixa.add_child(_vao())
+	caixa.add_child(_vao_com_ferramentas(false))
 	caixa.add_child(fb[0])
 	if retrato:
 		_faixas = fa[0]
@@ -1194,33 +1271,29 @@ func _tela_lobby(m: Control) -> void:
 	else:
 		a.add_child(bonecos)
 		a.add_child(robos)
-	if estado.config.get("plateia", true) and not da_plateia.is_empty():
-		var chamar := _botao_plateia()
-		if retrato:
-			bonecos.add_child(chamar)
-		else:
-			var q := _linha(10)
-			q.add_child(QrCode.new(da_plateia.qr, 104))
-			var lado := _coluna(6)
-			lado.size_flags_vertical = SIZE_SHRINK_CENTER
-			lado.add_child(_texto("Assiste, vota e joga tomate", 15, CLARO))
-			lado.add_child(chamar)
-			q.add_child(lado)
-			a.add_child(q)
-		_apertar(chamar)
+	var fila: Array = plateia.get("fila", [])
+	var live := _botao_plateia()
+	if retrato:
+		bonecos.add_child(live)
+	else:
+		a.add_child(live)
+	_apertar(live)
 	for x in bonecos.get_children() + robos.get_children():
 		_apertar(x)
-	var maos: Array = plateia.get("maos", [])
-	if dono and not maos.is_empty():
-		var n := maos.size()
-		var fila := _botao("1 pessoa da plateia quer jogar" if n == 1 else "%d da plateia querem jogar" % n, _abrir_fila)
-		_apertar(fila)
-		b.add_child(fila)
+	if dono and not fila.is_empty():
+		var n := fila.size()
+		var chamar := _botao("1 pessoa da live quer jogar" if n == 1 else "%d da live querem jogar" % n, _abrir_plateia)
+		_apertar(chamar)
+		b.add_child(chamar)
 	# O que vai ser jogado: o baralho, os ajustes e as cartas de vocês.
 	b.add_child(_opcoes("Baralho", estado.baralhos.map(func(x: Dictionary) -> Array: return [x.id, x.nome]), estado.config.baralho, "baralho", dono))
 	for x: Dictionary in estado.baralhos:
 		if x.id == estado.config.baralho:
 			b.add_child(_texto(x.texto, 16))
+	if dono and Oficina.no.ponte:
+		var of := _botao("Baralhos da oficina", func() -> void: _abrir(PainelOficina.new(self, false)), false)
+		_apertar(of)
+		b.add_child(of)
 	var fim := "%d rodadas" % int(estado.config.rodadas) if estado.config.rodadas > 0 else "Até %d pontos" % int(estado.config.meta)
 	var ajustes := _botao("Ajustes", func() -> void:
 		tela = "ajustes"
@@ -1236,7 +1309,6 @@ func _tela_lobby(m: Control) -> void:
 	var falta: int = int(estado.minimo) - estado.jogadores.filter(func(j: Dictionary) -> bool: return j.online).size()
 	var l := _linha()
 	l.add_child(_botao("Sair", _sair, false))
-	l.add_child(_botao_som())
 	var texto := "Começar"
 	if falta > 0:
 		texto = "Falta %d pessoa" % falta if falta == 1 else "Faltam %d pessoas" % falta
@@ -1308,8 +1380,7 @@ func _tela_ajustes(m: Control) -> void:
 	var peso := _opcoes("Cartas", [["leve", "Só leves"], ["pesado", "Com as pesadas"]], estado.config.peso, "peso", dono)
 	var ver := _opcoes("Respostas", [[true, "Uma por vez"], [false, "Todas juntas"]], estado.config.get("revelar", true), "revelar", dono)
 	var cenario := _opcoes("Cenário", [["circo", "Circo"], ["boteco", "Boteco"], ["capela", "Capela"]], estado.config.get("cenario", "circo"), "cenario", dono)
-	var aberta := _opcoes("Plateia", [[true, "Aberta"], [false, "Fechada"]], estado.config.get("plateia", true), "plateia", dono)
-	for par: Array in [[peso, ver], [cenario, aberta]]:
+	for par: Array in [[peso, ver], [cenario]]:
 		if retrato:
 			for x: Control in par:
 				f[1].add_child(x)
@@ -1422,80 +1493,139 @@ func _sentar_plateia(m: Dictionary) -> void:
 		mesa.arquibancada.limpar()
 
 
+func _ao_vivo() -> bool:
+	return plateia.get("canal") != null and plateia.get("canal", "") != ""
+
+
 func _botao_plateia() -> Button:
-	var n := int(plateia.total)
-	return _botao("Plateia (%d)" % n if n > 0 else "Plateia", _abrir_plateia, false)
+	return _botao("Plateia (%d)" % int(plateia.total) if _ao_vivo() else ("Twitch" if retrato else "Plateia da Twitch"), _abrir_plateia, false)
 
 
-## O QR code grande, para mostrar na TV, na live ou para quem está do lado.
 func _abrir_plateia() -> void:
-	var fundo := ColorRect.new()
-	fundo.color = Color(Teatro.FUNDO, 0.88)
-	fundo.set_anchors_preset(PRESET_FULL_RECT)
-	var meio := CenterContainer.new()
-	meio.set_anchors_preset(PRESET_FULL_RECT)
-	meio.mouse_filter = MOUSE_FILTER_IGNORE
-	fundo.add_child(meio)
-	var f := _folha(12)
-	f[0].custom_minimum_size.x = 370 if retrato else 440
-	meio.add_child(f[0])
-	var v: VBoxContainer = f[1]
-	v.add_child(_texto("Chama a plateia", 32, CERVEJA, true))
-	v.add_child(_texto("Quem aponta a câmera assiste pelo celular, sem instalar nada e de graça. Vota na próxima regra, escolhe a favorita e joga tomate.", 17))
-	v.add_child(QrCode.new(da_plateia.qr, 300 if retrato else 232))
-	var endereco := _texto(str(da_plateia.url).trim_prefix("https://").trim_prefix("http://"), 18, CLARO)
-	endereco.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	endereco.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
-	v.add_child(endereco)
-	var l := _linha()
-	l.add_child(_botao("Fechar", fundo.queue_free, false))
-	var copiar := _botao("Copiar link", func() -> void:
-		DisplayServer.clipboard_set(da_plateia.url)
-		_avisar("Link da plateia copiado."))
-	copiar.size_flags_horizontal = SIZE_EXPAND_FILL
-	l.add_child(copiar)
-	v.add_child(l)
-	v.add_child(_texto("Vai mostrar na TV ou na live? Abre a tela de palco: ela mostra a mesa e nunca a mão de ninguém. Na TV, digita %s/tv/%s" % [_site(), estado.codigo], 15, CLARO))
-	v.add_child(_botao("Abrir tela de palco", func() -> void: OS.shell_open("%s/?palco=%s" % [str(da_plateia.url).get_slice("/p/", 0), estado.codigo]), false))
-	fundo.gui_input.connect(func(e: InputEvent) -> void:
-		if e is InputEventMouseButton and e.pressed:
-			fundo.queue_free())
-	add_child(fundo)
-	move_child(aviso, -1)
+	_abrir(PainelTwitch.new(self))
 
 
-## Quem levantou a mão para jogar. Só quem criou a sala chama.
-func _abrir_fila() -> void:
-	var fundo := ColorRect.new()
-	fundo.name = "Fila"
-	fundo.color = Color(Teatro.FUNDO, 0.88)
-	fundo.set_anchors_preset(PRESET_FULL_RECT)
-	var meio := CenterContainer.new()
-	meio.set_anchors_preset(PRESET_FULL_RECT)
-	meio.mouse_filter = MOUSE_FILTER_IGNORE
-	fundo.add_child(meio)
-	var f := _folha(12)
-	f[0].custom_minimum_size.x = 370 if retrato else 440
-	meio.add_child(f[0])
-	f[1].add_child(_texto("Subir ao palco", 32, CERVEJA, true))
-	f[1].add_child(_texto("Quem tu chamar senta na mesa, e o jogo abre no celular da pessoa. Com a mesa cheia, entra no lugar de um robô.", 17))
-	var lista := _coluna(8)
-	for x in plateia.get("maos", []):
-		var l := _linha(10)
-		var nome := _texto(x[1], 20, PAPEL, true)
-		nome.size_flags_horizontal = SIZE_EXPAND_FILL
-		nome.size_flags_vertical = SIZE_SHRINK_CENTER
-		l.add_child(nome)
-		l.add_child(_botao("Chamar", func() -> void:
-			rede.enviar({"t": "chamar", "id": int(x[0])})
-			fundo.queue_free()))
-		lista.add_child(l)
-	var r := _rolar(lista)
-	r.custom_minimum_size.y = minf(300, 62 * plateia.get("maos", []).size())
-	f[1].add_child(r)
-	f[1].add_child(_botao("Fechar", fundo.queue_free, false))
-	add_child(fundo)
-	move_child(aviso, -1)
+# --- Microfone, gestos e som ------------------------------------------------------
+
+func _por_ferramentas() -> void:
+	ferramentas = BoxContainer.new()
+	ferramentas.add_theme_constant_override("separation", 8)
+	ferramentas.visible = false
+	var mic := BotaoIcone.new("microfone", "V")
+	mic.visible = Voz.existe()
+	mic.button_down.connect(voz.apertar.bind(true))
+	mic.button_up.connect(voz.apertar.bind(false))
+	mic.pressed.connect(func() -> void:
+		if voz.modo == "desligado":
+			_abrir(PainelSom.new(self))
+		elif voz.modo == "aberto":
+			voz.calar(not voz.mudo)
+			_avisar("Teu microfone está mudo." if voz.mudo else "A mesa está te ouvindo."))
+	var gestos := BotaoIcone.new("gestos", "G")
+	gestos.pressed.connect(_abrir_gestos)
+	var som := BotaoIcone.new("som")
+	som.pressed.connect(func() -> void: _abrir(PainelSom.new(self)))
+	for b in [mic, gestos, som]:
+		ferramentas.add_child(b)
+	add_child(ferramentas)
+	voz.mudou.connect(func() -> void:
+		if voz.erro != "" and voz.erro != get_meta("erro_voz", ""):
+			_avisar(voz.erro)
+		set_meta("erro_voz", voz.erro))
+
+
+func _abrir_gestos() -> void:
+	_abrir(PainelGestos.new(self))
+
+
+## O espaço da cena, com o lugar dos três botões num canto dele.
+func _vao_com_ferramentas(em_pe: bool) -> Control:
+	var v := _vao()
+	v.add_child(_lugar_das_ferramentas(em_pe))
+	_vaga.set_anchors_and_offsets_preset(PRESET_BOTTOM_RIGHT if em_pe or retrato else PRESET_BOTTOM_LEFT)
+	return v
+
+
+func _lugar_das_ferramentas(em_pe: bool) -> Control:
+	var n := ferramentas.get_children().filter(func(b: Control) -> bool: return b.visible).size()
+	_vaga = Control.new()
+	_vaga.mouse_filter = MOUSE_FILTER_IGNORE
+	_vaga.custom_minimum_size = Vector2(50, n * 58 - 8) if em_pe else Vector2(n * 58 - 8, 50)
+	_vaga.size = _vaga.custom_minimum_size
+	_vaga.size_flags_vertical = SIZE_SHRINK_BEGIN
+	_vaga.size_flags_horizontal = SIZE_SHRINK_END
+	ferramentas.vertical = em_pe
+	ferramentas.reset_size()
+	return _vaga
+
+
+func _mover_ferramentas() -> void:
+	ferramentas.visible = is_instance_valid(_vaga) and _vaga.is_inside_tree() and not telao
+	if ferramentas.visible:
+		ferramentas.position = _vaga.global_position
+		ferramentas.modulate.a = palco.modulate.a
+	elif voz.modo == "tecla" and not is_instance_valid(_vaga):
+		voz.apertar(false)
+	var quem := voz.falando()
+	mesa.ouvir(quem)
+	for e: Control in etiquetas.get_children():
+		var n := snappedf(quem.get(e.get_meta("id"), 0.0), 0.05) if quem.has(e.get_meta("id")) else -1.0
+		if e.get_meta("voz", -1.0) != n:
+			e.set_meta("voz", n)
+			e.queue_redraw()
+
+
+## Duas ondas ao lado do nome de quem está falando.
+func _ondas(p: Control) -> void:
+	var n: float = p.get_meta("voz", -1.0)
+	if n < 0.0:
+		return
+	for lado in [-1, 1]:
+		var c := Vector2(0.0 if lado < 0 else p.size.x, p.size.y / 2)
+		for i in 2:
+			var r := 9.0 + i * 7.0 + n * 5.0
+			p.draw_arc(c, r, -0.7 if lado > 0 else PI - 0.7, 0.7 if lado > 0 else PI + 0.7, 12, TINTA, 6.0, true)
+			p.draw_arc(c, r, -0.7 if lado > 0 else PI - 0.7, 0.7 if lado > 0 else PI + 0.7, 12, CERVEJA, 3.0, true)
+
+
+func _na_mesa() -> bool:
+	return tela == "sala" and not telao and not estado.is_empty()
+
+
+func _fazer_gesto(n: int) -> void:
+	if _na_mesa() and n < Gestos.TODOS.size():
+		rede.enviar({"t": "gesto", "n": n})
+
+
+func _ver_gesto(de: int, n: int) -> void:
+	if n < 0 or n >= Gestos.TODOS.size() or estado.is_empty():
+		return
+	var g: Dictionary = Gestos.TODOS[n]
+	mesa.gesticular(de, n)
+	if Gestos.SONS.has(g.id):
+		Som.tocar(Gestos.SONS[g.id], 0.35)
+	if de == int(estado.eu) and estado.fase != "lobby":
+		_avisar(g.feito)
+
+
+## V fala, G abre os gestos, e de 1 a 8 cada gesto.
+func _unhandled_key_input(e: InputEvent) -> void:
+	if not _na_mesa() or e.is_echo():
+		return
+	if e.keycode == KEY_V:
+		voz.apertar(e.pressed)
+	elif e.pressed and not e.is_command_or_control_pressed() and not e.alt_pressed:
+		if e.keycode == KEY_G:
+			_abrir_gestos()
+		var n: int = e.keycode - KEY_1 if e.keycode <= KEY_8 else e.keycode - KEY_KP_1
+		if n >= 0 and n < 8:
+			_fazer_gesto(n)
+
+
+func _notification(o_que: int) -> void:
+	# Quem troca de janela com a tecla apertada não fica com o microfone aberto.
+	if o_que == NOTIFICATION_APPLICATION_FOCUS_OUT and voz:
+		voz.apertar(false)
 
 
 # --- Som ------------------------------------------------------------------------
@@ -1503,24 +1633,12 @@ func _abrir_fila() -> void:
 ## Cada aparelho guarda a sua escolha. Sem escolha, o celular fica quieto se houver tela de palco.
 func _ajustar_som() -> void:
 	var celular := OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios")
-	Som.volume(int(minhas.som) if minhas.som >= 0 else (0 if celular and estado.get("telao", false) else 2))
-
-
-func _botao_som() -> Button:
-	var b := BotaoSom.new()
-	for e in ["normal", "hover", "pressed"]:
-		var s := Placa.nova("creme", 10)
-		if e == "pressed":
-			s.desce = 2.0
-			s.sombra = 0.0
-		b.add_theme_stylebox_override(e, s)
-	b.pressed.connect(func() -> void:
-		minhas.som = float((Som.nivel + 2) % 3)
-		_salvar()
-		_ajustar_som()
+	Som.ajustar(minhas.volumes, minhas.som == 0.0 or minhas.som < 0.0 and celular and estado.get("telao", false))
+	if voz:
+		voz.ajustou_som()
+	Som.musica(estado.config.get("cenario", "circo") if not estado.is_empty() else "")
+	for b in ferramentas.get_children() if ferramentas else []:
 		b.queue_redraw()
-		Som.tocar("carta_joga"))
-	return b
 
 
 ## O que mudou desde o estado anterior e faz barulho. O resto sai da própria cena.
@@ -1578,7 +1696,7 @@ func _faltam() -> Array:
 # --- Tela de palco ------------------------------------------------------------
 
 func _site() -> String:
-	return str(da_plateia.url).get_slice("/p/", 0).trim_prefix("https://").trim_prefix("http://")
+	return rede.url_http().trim_prefix("https://").trim_prefix("http://")
 
 
 func _lobby_do_telao(m: Control) -> void:
@@ -1597,34 +1715,46 @@ func _lobby_do_telao(m: Control) -> void:
 	if not retrato:
 		fa[0].custom_minimum_size.x = 270
 		fa[0].size_flags_vertical = SIZE_SHRINK_BEGIN
-	if estado.config.get("plateia", true):
+	if _ao_vivo():
 		var fb := _folha(8)
 		caixa.add_child(fb[0])
-		fb[1].add_child(_texto("Para assistir", 30, CERVEJA, true))
-		fb[1].add_child(_texto("Aponta a câmera do celular. É de graça: vota, vaia e joga tomate.", 17))
-		fb[1].add_child(QrCode.new(da_plateia.qr, 190 if retrato else 250))
+		fb[1].add_child(_texto("Joga pelo chat", 30, CERVEJA, true))
+		fb[1].add_child(_texto("Tu já está na plateia. Escreve no chat de %s:" % plateia.nome, 17))
+		for c: Array in PainelTwitch.COMANDOS:
+			var l := _coluna(-3)
+			l.add_child(_texto(c[0], 19, PAPEL, true))
+			l.add_child(_texto(c[1], 15, CLARO))
+			fb[1].add_child(l)
 		var n := int(plateia.total)
 		if n > 0:
-			fb[1].add_child(_texto("1 pessoa na plateia" if n == 1 else "%d pessoas na plateia" % n, 17, CLARO))
+			fb[1].add_child(_texto("1 pessoa na plateia" if n == 1 else "%d pessoas na plateia" % n, 17, CERVEJA))
 		if not retrato:
 			fb[0].custom_minimum_size.x = 310
 			fb[0].size_flags_vertical = SIZE_SHRINK_BEGIN
 	_por_etiquetas()
 
 
-func _qr_do_telao(frase := "Entra na plateia, vota e joga tomate") -> Control:
+## O que o chat pode fazer agora. Só aparece na tela de palco com a Twitch ligada.
+func _chamada_da_live() -> Control:
 	var p := PanelContainer.new()
 	p.mouse_filter = MOUSE_FILTER_IGNORE
 	p.size_flags_horizontal = SIZE_EXPAND_FILL
 	p.add_theme_stylebox_override("panel", Placa.nova("papel", 12, 0.5, 0.3))
-	p.visible = estado.config.get("plateia", true)
-	var l := _linha(10)
-	p.add_child(l)
-	l.add_child(QrCode.new(da_plateia.qr, 112))
-	var t := _texto(frase, 16, TINTA)
-	t.size_flags_horizontal = SIZE_EXPAND_FILL
-	t.size_flags_vertical = SIZE_SHRINK_CENTER
-	l.add_child(t)
+	p.visible = _ao_vivo()
+	var v := _coluna(1)
+	p.add_child(v)
+	var frase: Array = ["No chat", "!tomate, !flor, !vaia e !palmas caem na mesa."]
+	if estado.fase in ["julgando", "votando"] and estado.jogadas.size() > 1:
+		frase = ["Qual é a melhor?", "Digita no chat o número da resposta, de 1 a %d." % estado.jogadas.size()]
+	elif estado.fase == "fim":
+		frase = ["Quer jogar a próxima?", "Abre %s, toca em Entrar pela live e diz o canal %s." % [_site(), plateia.get("nome", "")]]
+	v.add_child(_texto(frase[0], 18, BRASA, true))
+	v.add_child(_texto(frase[1], 15, TINTA))
+	if estado.fase in ["julgando", "votando"]:
+		var n := _texto("", 15, APAGADO)
+		n.add_to_group("favoritas")
+		v.add_child(n)
+		_contar_urna.call_deferred()
 	return p
 
 
@@ -1696,7 +1826,7 @@ func _painel_urna() -> Control:
 	var v := _coluna(1)
 	v.mouse_filter = MOUSE_FILTER_IGNORE
 	p.add_child(v)
-	v.add_child(_texto("A plateia escolhe a próxima regra" if estado.restaUrna > 0 else "A plateia escolheu", 14, BRASA))
+	v.add_child(_texto("A live escolhe a próxima regra: digita a letra" if not retrato else "A live escolhe a próxima regra", 14, BRASA))
 	# No celular as três ficam lado a lado, para não tapar os bonecos.
 	var lugar: Control = v
 	if retrato:
@@ -1705,7 +1835,7 @@ func _painel_urna() -> Control:
 	for i in estado.urna.size():
 		var l: BoxContainer = _coluna(-4) if retrato else _linha(8)
 		l.mouse_filter = MOUSE_FILTER_IGNORE
-		var nome := _texto(estado.urna[i].nome, 13 if retrato else 17, TINTA, true)
+		var nome := _texto("%s) %s" % ["ABC"[i], estado.urna[i].nome], 12 if retrato else 16, TINTA, true)
 		nome.size_flags_horizontal = SIZE_EXPAND_FILL
 		nome.autowrap_mode = TextServer.AUTOWRAP_OFF
 		var n := _texto("0", 19, TINTA, true)
@@ -1726,6 +1856,8 @@ func _contar_urna() -> void:
 	for n in get_tree().get_nodes_in_group("votos"):
 		if n.get_meta("i") < _urna.size():
 			n.text = str(int(_urna[n.get_meta("i")]))
+	for n in get_tree().get_nodes_in_group("favoritas"):
+		n.text = "Ninguém votou ainda." if _favoritas == 0 else ("1 voto." if _favoritas == 1 else "%d votos." % _favoritas)
 
 
 func _copiar_convite() -> void:
@@ -1930,7 +2062,7 @@ func _tela_jogo(m: Control) -> void:
 			var v := _coluna(0)
 			v.size_flags_horizontal = SIZE_SHRINK_CENTER
 			v.mouse_filter = MOUSE_FILTER_PASS
-			v.add_child(_carta_viva("j%d-%d" % [int(estado.rodada), i], g.cartas, tam, acesa, _marcar.bind(i) if pode else Callable(), "Plateia +1" if g.get("favorita", false) else "", i - ja if i >= ja else -1))
+			v.add_child(_carta_viva("j%d-%d" % [int(estado.rodada), i], g.cartas, tam, acesa, _marcar.bind(i) if pode else Callable(), "Plateia +1" if g.get("favorita", false) else (str(i + 1) if _ao_vivo() and fase in ["julgando", "votando"] else ""), i - ja if i >= ja else -1))
 			var legenda: String = "Tua carta" if minha else g.get("autor", "")
 			if g.has("votos"):
 				legenda += " · %d %s" % [int(g.votos), "voto" if int(g.votos) == 1 else "votos"]
@@ -1986,7 +2118,7 @@ func _tela_jogo(m: Control) -> void:
 		canto.custom_minimum_size.x = 224
 		canto.size_flags_horizontal = SIZE_SHRINK_END
 		canto.size_flags_vertical = SIZE_SHRINK_BEGIN
-		canto.add_child(_qr_do_telao())
+		canto.add_child(_chamada_da_live())
 		topo.add_child(canto)
 	if not estado.get("urna", []).is_empty():
 		var urna := _painel_urna()
@@ -1999,8 +2131,10 @@ func _tela_jogo(m: Control) -> void:
 			urna.custom_minimum_size.x = 224
 			urna.size_flags_vertical = SIZE_SHRINK_BEGIN
 			topo.add_child(urna)
+	if not retrato and not telao:
+		topo.add_child(_lugar_das_ferramentas(true))
 	pilha.add_child(topo)
-	pilha.add_child(_vao())
+	pilha.add_child(_vao_com_ferramentas(true) if retrato and not telao else _vao())
 
 	if nova_na_mesa:
 		for k in mini(3, _viradas - ja):
@@ -2029,12 +2163,11 @@ func _tela_jogo(m: Control) -> void:
 	if telao:
 		sair.free()
 		if retrato:
-			acoes.add_child(_qr_do_telao())
+			acoes.add_child(_chamada_da_live())
 	else:
 		acoes.add_child(sair)
-		acoes.add_child(_botao_som())
 	var acao: Button
-	if not telao and not retrato and estado.config.get("plateia", true) and not da_plateia.is_empty():
+	if not telao and not retrato and _ao_vivo():
 		acoes.add_child(_botao_plateia())
 	if fase == "passando" and not pronto:
 		acao = _botao("Passar carta", _confirmar, true, selecao.size() == 1)
@@ -2054,8 +2187,7 @@ func _tela_jogo(m: Control) -> void:
 	elif fase == "julgando" and juiz:
 		acao = _botao("Essa venceu", _confirmar, true, selecao.size() == 1)
 	elif fase == "resultado" and (juiz or dono):
-		var votando: bool = estado.get("restaUrna", 0) > 0
-		acao = _botao("Plateia votando" if votando else "Próxima rodada", func() -> void: rede.enviar({"t": "proxima"}), true, not votando)
+		acao = _botao("Próxima rodada", func() -> void: rede.enviar({"t": "proxima"}))
 	elif fase == "fim" and dono:
 		acao = _botao("Jogar de novo", func() -> void: rede.enviar({"t": "denovo"}))
 	if acao:
@@ -2097,10 +2229,9 @@ func _tela_podio(m: Control) -> void:
 	var acoes := _linha(10)
 	var dono: bool = estado.eu == estado.dono
 	if telao:
-		acoes.add_child(_qr_do_telao("Quer jogar a próxima? Entra e levanta a mão."))
+		acoes.add_child(_chamada_da_live())
 	else:
 		acoes.add_child(_botao("Sair", _sair, false))
-		acoes.add_child(_botao_som())
 		var mandar := _botao("Mandar no grupo", _abrir_cartaz, not dono)
 		mandar.size_flags_horizontal = SIZE_EXPAND_FILL
 		if retrato:
@@ -2115,7 +2246,7 @@ func _tela_podio(m: Control) -> void:
 		m.add_child(pilha)
 		if outra:
 			acoes.add_child(outra)
-		for c in [titulo, _vao(), recado]:
+		for c in [titulo, _vao_com_ferramentas(true), recado]:
 			pilha.add_child(c)
 		rolagem = _fileira(grupos, tam.y + 44)
 		pilha.add_child(rolagem)
@@ -2125,8 +2256,11 @@ func _tela_podio(m: Control) -> void:
 		lados.mouse_filter = MOUSE_FILTER_IGNORE
 		m.add_child(lados)
 		titulo.size_flags_horizontal = SIZE_EXPAND_FILL
-		titulo.size_flags_vertical = SIZE_SHRINK_BEGIN
-		lados.add_child(titulo)
+		var palquinho := _coluna(0)
+		palquinho.mouse_filter = MOUSE_FILTER_IGNORE
+		palquinho.add_child(titulo)
+		palquinho.add_child(_vao_com_ferramentas(false))
+		lados.add_child(palquinho)
 		var coluna := _coluna(10)
 		coluna.size_flags_horizontal = SIZE_FILL
 		coluna.custom_minimum_size.x = 322
@@ -2194,7 +2328,7 @@ func _tela_editor(m: Control) -> void:
 	var b: VBoxContainer = cols[1]
 	a.size_flags_stretch_ratio = 0.9
 	var topo := _linha(8)
-	var titulo := _texto("Minhas cartas", 28 if retrato else 34, PAPEL, true)
+	var titulo := _texto("Minhas cartas", 28, PAPEL, true)
 	titulo.size_flags_horizontal = SIZE_EXPAND_FILL
 	topo.add_child(titulo)
 	var guardar := _botao("Código", func() -> void:
@@ -2203,8 +2337,13 @@ func _tela_editor(m: Control) -> void:
 	guardar.size_flags_vertical = SIZE_SHRINK_CENTER
 	topo.add_child(guardar)
 	topo.add_child(_botao_importar())
+	var of := _botao("Oficina", func() -> void: _abrir(PainelOficina.new(self, true)), false)
+	of.size_flags_vertical = SIZE_SHRINK_CENTER
+	topo.add_child(of)
+	titulo.visible = not retrato
 	if retrato:
-		for x in [topo.get_child(1), topo.get_child(2)]:
+		for x in topo.get_children().slice(1):
+			x.size_flags_horizontal = SIZE_EXPAND_FILL
 			for e in ["normal", "hover", "pressed"]:
 				x.get_theme_stylebox(e).content_margin_left = 12
 				x.get_theme_stylebox(e).content_margin_right = 12
@@ -2235,7 +2374,7 @@ func _tela_editor(m: Control) -> void:
 func _botao_importar() -> Button:
 	var b := _botao("Importar", func() -> void:
 		if not OS.has_feature("web"):
-			_avisar("Para importar um baralho, abre o jogo no navegador."), false)
+			_escolher_arquivo("*.json,*.txt;Baralho", func(caminho: String) -> void: _importar(FileAccess.get_file_as_string(caminho) if FileAccess.get_size(caminho) < 2_000_000 else "")), false)
 	b.size_flags_vertical = SIZE_SHRINK_CENTER
 	if OS.has_feature("web"):
 		var w := CampoWeb.new()
@@ -2243,6 +2382,41 @@ func _botao_importar() -> Button:
 		w.ao_escolher = _importar
 		b.add_child(w)
 	return b
+
+
+## No PC, a janela de arquivos do próprio sistema.
+func _escolher_arquivo(filtro: String, ao_escolher: Callable) -> void:
+	var j := FileDialog.new()
+	j.use_native_dialog = true
+	j.access = FileDialog.ACCESS_FILESYSTEM
+	j.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	j.filters = PackedStringArray([filtro])
+	j.file_selected.connect(func(caminho: String) -> void:
+		ao_escolher.call(caminho)
+		j.queue_free())
+	j.canceled.connect(j.queue_free)
+	add_child(j)
+	j.popup_centered_ratio(0.7)
+
+
+## Qualquer foto vira um JPEG de até 512 px, em base64, como no navegador (campo_web.gd). "" se não deu.
+func _reduzir(caminho: String) -> String:
+	var img := Image.new()
+	if img.load(caminho) != OK:
+		return ""
+	var e := minf(1.0, 512.0 / maxi(img.get_width(), img.get_height()))
+	img.convert(Image.FORMAT_RGBA8)
+	img.resize(maxi(1, roundi(img.get_width() * e)), maxi(1, roundi(img.get_height() * e)), Image.INTERPOLATE_LANCZOS)
+	var papel := Image.create(img.get_width(), img.get_height(), false, Image.FORMAT_RGBA8)
+	papel.fill(Color("fbfaf6"))
+	papel.blend_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), Vector2i.ZERO)
+	papel.convert(Image.FORMAT_RGB8)
+	var q := 0.85
+	var dados := papel.save_jpg_to_buffer(q)
+	while dados.size() > 140000 and q > 0.2:
+		q -= 0.15
+		dados = papel.save_jpg_to_buffer(q)
+	return Marshalls.raw_to_base64(dados)
 
 
 ## Soma às cartas deste aparelho as de um arquivo {"perguntas": [...], "respostas": [...]}.
@@ -2469,7 +2643,7 @@ func _editor_atualizar() -> void:
 	else:
 		var bi := _botao("Pôr imagem", func() -> void:
 			if not OS.has_feature("web"):
-				_avisar("Para pôr imagem, abre o jogo no navegador."), false)
+				_escolher_arquivo("*.png,*.jpg,*.jpeg,*.webp;Imagem", func(caminho: String) -> void: _imagem_escolhida(_reduzir(caminho))), false)
 		if OS.has_feature("web"):
 			var w := CampoWeb.new()
 			w.ao_escolher = _imagem_escolhida

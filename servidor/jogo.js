@@ -9,9 +9,10 @@ export const MAX_JOGADORES = 10;
 export const CENARIOS = ['circo', 'boteco', 'capela']; // só muda o visual, na ordem de jogo/mesa.gd
 export const FIGURAS = 13; // bonecos, na ordem de jogo/figuras.gd
 export const MAX_CARTAS = 200;
+export const MAX_OFICINA = { perguntas: 300, respostas: 700, imagens: 60 }; // de um baralho da oficina da Steam
 export const MAX_TEXTO = 140;
 export const MAX_IMAGENS = 60; // por pessoa
-export const MAX_IMAGENS_SALA = MAX_IMAGENS * MAX_JOGADORES;
+export const MAX_IMAGENS_SALA = MAX_IMAGENS * (MAX_JOGADORES + 1);
 const ESPERA_IMAGENS = 15_000;
 export const METAS = [3, 5, 7, 10];
 export const RODADAS = [0, 5, 8, 12]; // partida rápida: acaba neste número de rodadas; 0 é jogar até os pontos
@@ -45,6 +46,8 @@ export const REGRAS = [
 ];
 const SEM_JUIZ = ['mesa', 'sorteio'];
 const NOMES_ROBOS = ['Tia Neide', 'Robson', 'Dona Marlene', 'Juninho', 'Seu Osvaldo', 'Creuza', 'Cleiton', 'Vó Dirce', 'Genival'];
+export const GESTOS = ['acenar', 'rir', 'bater', 'apontar', 'chorar', 'aplaudir', 'rezar', 'dancar']; // na ordem de jogo/gestos.gd
+const ESPERA_GESTO = 900;
 const EM_RODADA = ['passando', 'jogando', 'revelando', 'julgando', 'votando'];
 
 export class ErroDeJogo extends Error {}
@@ -62,17 +65,17 @@ const embaralhar = (lista) => {
 export const limpar = (v, max) =>
   typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '';
 
-export const limparPerguntas = (lista) => limparLista(lista).map(normalizarPergunta);
-const limparLista = (lista) =>
-  [...new Set((Array.isArray(lista) ? lista : []).slice(0, MAX_CARTAS).map((t) => limpar(t, MAX_TEXTO)).filter(Boolean))];
+export const limparPerguntas = (lista, max = MAX_CARTAS) => limparLista(lista, max).map(normalizarPergunta);
+const limparLista = (lista, max) =>
+  [...new Set((Array.isArray(lista) ? lista : []).slice(0, max).map((t) => limpar(t, MAX_TEXTO)).filter(Boolean))];
 
 const chave = (c) => `${c.imagem ?? ''}|${c.texto}`;
 const semRepetir = (cartas) => [...new Map(cartas.map((c) => [chave(c), c])).values()];
 
 // Resposta: só texto, ou { texto, imagem }, onde imagem é o hash do arquivo. O texto pode faltar se houver imagem.
-export const limparRespostas = (lista) => {
+export const limparRespostas = (lista, max = MAX_CARTAS) => {
   let imagens = 0;
-  return semRepetir((Array.isArray(lista) ? lista : []).slice(0, MAX_CARTAS).map((r) => {
+  return semRepetir((Array.isArray(lista) ? lista : []).slice(0, max).map((r) => {
     const texto = limpar(typeof r === 'string' ? r : r?.texto, MAX_TEXTO);
     const comImagem = typeof r?.imagem === 'string' && /^[0-9a-f]{64}$/.test(r.imagem) && ++imagens <= MAX_IMAGENS;
     return comImagem ? { texto, imagem: r.imagem } : { texto };
@@ -81,6 +84,8 @@ export const limparRespostas = (lista) => {
 
 export const normalizarPergunta = (t) => t.replace(/_{2,}/g, '____');
 export const lacunas = (t) => Math.min(3, Math.max(1, (t.match(/____/g) || []).length));
+
+const quantas = (n, nome) => `${n} ${nome}${n === 1 ? '' : 's'}`;
 
 export class Sala {
   constructor(codigo, baralhos, fama = new Fama()) {
@@ -92,10 +97,11 @@ export class Sala {
       { id: 'todos', nome: 'Tudo junto', texto: 'Todos os baralhos do jogo misturados.', perguntas: juntar('perguntas'), respostas: juntar('respostas'), pesadas: { perguntas: baralhos.flatMap((b) => b.pesadas.perguntas), respostas: baralhos.flatMap((b) => b.pesadas.respostas) } },
       { id: 'nossas', nome: 'Só as nossas', texto: 'Só as cartas que vocês escreveram.', perguntas: [], respostas: [], pesadas: { perguntas: [], respostas: [] } },
     ];
+    this.oficina = null; // o baralho da oficina da Steam que quem criou a sala escolheu
     this.fama = fama;
     this.jogadores = [];
     this.dono = null;
-    this.config = { cenario: CENARIOS[0], meta: 5, baralho: this.opcoes[0].id, peso: 'pesado', rodadas: 0, tempo: 20, roleta: REGRAS.map((r) => r.id), plateia: true, revelar: true };
+    this.config = { cenario: CENARIOS[0], meta: 5, baralho: this.opcoes[0].id, peso: 'pesado', rodadas: 0, tempo: 20, roleta: REGRAS.map((r) => r.id), revelar: true };
     this.plateia = new Plateia();
     this.proximoId = 1;
     this.imagens = new Map(); // hash -> bytes do JPEG
@@ -196,21 +202,27 @@ export class Sala {
     return j;
   }
 
-  // Entre uma partida e outra, quem criou a sala chama alguém da plateia que levantou a mão.
+  // Entre uma partida e outra, quem criou a sala chama alguém da live que está na fila.
   // O lugar fica guardado enquanto o jogo abre no aparelho da pessoa.
   chamar(id, pessoa) {
     if (id !== this.dono) falha('Só quem criou a sala chama alguém.');
     if (this.fase !== 'lobby') falha('Dá pra chamar alguém só antes de começar.');
-    if (!pessoa?.quer || !pessoa.online) falha('Essa pessoa já saiu da fila.');
+    if (!pessoa?.quer) falha('Essa pessoa já saiu da fila.');
     const j = this.entrar(pessoa.nome);
+    pessoa.quer = 0;
     j.online = false;
     j.subindo = true;
     return j;
   }
 
-  pedirParaJogar(pessoa, sim) {
-    if (!['lobby', 'fim'].includes(this.fase)) falha('Espera a partida acabar.');
-    pessoa.quer = sim ? pessoa.quer || ++this.plateia.vez : 0;
+  pedirParaJogar(pessoa) { pessoa.quer ||= ++this.plateia.vez; }
+
+  // Devolve false se a pessoa está fazendo um gesto em cima do outro.
+  fazerGesto(id, n) {
+    const j = this.achar(id);
+    if (!GESTOS[n] || Date.now() - (j.gesticulou ?? 0) < ESPERA_GESTO) return false;
+    j.gesticulou = Date.now();
+    return true;
   }
 
   desconectar(id) {
@@ -273,8 +285,28 @@ export class Sala {
     if (this.imagensQueFaltam(j).length) this.prazoImagens = Date.now() + ESPERA_IMAGENS;
   }
 
+  // O baralho da oficina vai do aparelho de quem criou a sala para o servidor, e os outros não precisam assinar.
+  // Só um por vez: o novo entra no lugar do anterior.
+  porOficina(id, { item, nome, perguntas, respostas }) {
+    if (id !== this.dono) falha('Só quem criou a sala escolhe o baralho.');
+    if (this.fase !== 'lobby') falha('Dá pra mudar só antes de começar.');
+    const b = {
+      id: 'oficina', item: /^\d{1,20}$/.test(item) ? item : '', nome: limpar(nome, 40) || 'Baralho da oficina', texto: 'Da oficina da Steam.',
+      perguntas: limparPerguntas(perguntas, MAX_OFICINA.perguntas), respostas: [], comFoto: limparRespostas(respostas, MAX_OFICINA.respostas),
+      pesadas: { perguntas: [], respostas: [] },
+    };
+    if (!b.perguntas.length && !b.comFoto.length) falha('Esse baralho está vazio.');
+    b.texto = `Da oficina da Steam, com ${quantas(b.perguntas.length, 'pergunta')} e ${quantas(b.comFoto.length, 'resposta')}.`;
+    this.oficina = b;
+    this.opcoes = [...this.opcoes.filter((o) => o.id !== 'oficina'), b];
+    this.config.baralho = b.id;
+    this.limparImagens();
+    if (this.imagensQueFaltam(this.achar(id)).length) this.prazoImagens = Date.now() + ESPERA_IMAGENS;
+  }
+
   imagensQueFaltam(j) {
-    return [...new Set(j.respostas.map((c) => c.imagem).filter((i) => i && !this.imagens.has(i)))];
+    const cartas = [...j.respostas, ...(j.id === this.dono ? this.oficina?.comFoto ?? [] : [])];
+    return [...new Set(cartas.map((c) => c.imagem).filter((i) => i && !this.imagens.has(i)))];
   }
 
   guardarImagem(id, hash, bytes) {
@@ -286,11 +318,11 @@ export class Sala {
   // Durante a partida o baralho ainda pode usar a imagem de uma carta apagada ou de quem saiu.
   limparImagens() {
     if (this.fase !== 'lobby') return;
-    const usadas = new Set(this.jogadores.flatMap((j) => j.respostas.map((c) => c.imagem)));
+    const usadas = new Set([...this.jogadores.flatMap((j) => j.respostas), ...(this.oficina?.comFoto ?? [])].map((c) => c.imagem));
     for (const hash of this.imagens.keys()) if (!usadas.has(hash)) this.imagens.delete(hash);
   }
 
-  configurar(id, { cenario, meta, rodadas, baralho, peso, tempo, roleta, plateia, revelar }) {
+  configurar(id, { cenario, meta, rodadas, baralho, peso, tempo, roleta, revelar }) {
     if (id !== this.dono) falha('Só quem criou a sala muda isso.');
     if (this.fase !== 'lobby') falha('Dá pra mudar só antes de começar.');
     if (CENARIOS.includes(cenario)) this.config.cenario = cenario;
@@ -299,7 +331,6 @@ export class Sala {
     if (PESOS.includes(peso)) this.config.peso = peso;
     if (this.opcoes.some((b) => b.id === baralho)) this.config.baralho = baralho;
     if (TEMPOS.includes(tempo)) this.config.tempo = tempo;
-    if (typeof plateia === 'boolean') this.config.plateia = plateia;
     if (typeof revelar === 'boolean') this.config.revelar = revelar;
     if (Array.isArray(roleta)) this.config.roleta = REGRAS.map((r) => r.id).filter((r) => roleta.includes(r));
   }
@@ -317,14 +348,13 @@ export class Sala {
     // Imagem que não chegou a tempo: a carta entra só com o texto, ou fica de fora se não tiver texto.
     const respostas = semRepetir([
       ...daCasa('respostas').map((texto) => ({ texto })),
-      ...this.jogadores.flatMap((j) => j.respostas).map((c) => (this.imagens.has(c.imagem) ? c : { texto: c.texto })).filter((c) => c.texto || c.imagem),
+      ...[...(base.comFoto ?? []), ...this.jogadores.flatMap((j) => j.respostas)].map((c) => (this.imagens.has(c.imagem) ? c : { texto: c.texto })).filter((c) => c.texto || c.imagem),
     ]);
     const minimo = n * (MAO + 3);
     if (perguntas.length < 5 || respostas.length < minimo) {
       falha(`Faltam cartas de vocês: precisa de 5 perguntas e ${minimo} respostas (tem ${perguntas.length} e ${respostas.length}).`);
     }
     this.zerar();
-    for (const p of this.plateia.pessoas.values()) p.quer = 0;
     this.monte = embaralhar(respostas.map((c, i) => ({ id: i + 1, ...c })));
     this.descarte = [];
     this.todasPerguntas = perguntas;
@@ -359,6 +389,7 @@ export class Sala {
     this.favorita = null;
     this.regra = escolhida ?? this.sortearRegra();
     this.regraDaPlateia = !!escolhida;
+    this.plateia.abrirUrna(this.config.roleta, this.regra);
     this.fase = this.regra === 'passar' ? 'passando' : 'jogando';
     this.jogadas = new Map();
     this.passadas = new Map();
@@ -580,7 +611,6 @@ export class Sala {
     for (const cartas of this.jogadas.values()) this.descarte.push(...cartas);
     this.feitas++;
     this.fase = this.campeoes().length ? 'fim' : 'resultado';
-    if (this.fase === 'resultado') this.plateia.abrirUrna(this.config.roleta, this.regra);
   }
 
   // Quem já venceu a partida: quem chegou aos pontos ou, na rápida, quem tem mais quando acabam as rodadas.
@@ -609,37 +639,15 @@ export class Sala {
   proxima(id) {
     if (this.fase !== 'resultado') return;
     if (id !== undefined && id !== this.dono && id !== this.juiz) falha('Espera o juiz ou quem criou a sala.');
-    if (id !== undefined && this.plateia.espera() > 0) falha('A plateia ainda está votando a próxima regra.');
     this.novaRodada();
   }
 
-  // A plateia escolhe a resposta preferida enquanto a mesa decide. Dá para trocar de voto.
+  // A plateia escolhe a resposta preferida enquanto a mesa decide. Dá para trocar de voto. Número que ainda
+  // não apareceu na mesa não vale.
   votarFavorita(pessoa, indice) {
-    if (!['revelando', 'julgando', 'votando'].includes(this.fase)) falha('Agora não é hora de votar.');
-    this.plateia.favoritas.set(pessoa, this.ordem.slice(0, this.mostradas)[indice] ?? falha('Voto inválido.'));
-  }
-
-  // O que a plateia vê: nada da mão de ninguém, e os autores só depois da escolha.
-  estadoPlateia() {
-    const revelado = ['resultado', 'fim'].includes(this.fase);
-    return {
-      t: 'palco', codigo: this.codigo, fase: this.fase, rodada: this.rodada,
-      campeoes: this.fase === 'fim' ? this.campeoes().map((id) => this.achar(id).nome) : [],
-      juiz: this.achar(this.juiz)?.nome ?? null,
-      regra: REGRAS.find((r) => r.id === this.regra) ?? null, regraDaPlateia: this.regraDaPlateia,
-      pergunta: this.pergunta, lacunas: this.quantas(),
-      jogadores: this.jogadores.map((j) => ({ nome: j.nome, pontos: j.pontos, online: j.online, pronto: this.pronto(j), ganhou: this.ganhos.get(j.id) ?? 0 })),
-      jogadas: ['revelando', 'julgando', 'votando'].includes(this.fase) || revelado
-        ? this.ordem.filter((a) => this.jogadas.has(a)).slice(0, this.mostradas).map((a) => ({
-            cartas: this.jogadas.get(a).map(({ texto, imagem }) => ({ texto, imagem })),
-            ...(revelado && { autor: this.achar(a)?.nome ?? 'Quem saiu', venceu: this.vencedores.includes(a), favorita: this.favorita === a }),
-          }))
-        : [],
-      respostas: this.ordem.length,
-      urna: this.plateia.regrasDaUrna(), restaUrna: this.plateia.espera(),
-      resta: this.emRodada() ? Math.max(0, this.prazo - Date.now()) : 0, duracao: this.duracao,
-      total: this.plateia.total,
-    };
+    const autor = ['revelando', 'julgando', 'votando'].includes(this.fase) && this.ordem.slice(0, this.mostradas)[indice];
+    if (autor) this.plateia.favoritas.set(pessoa, autor);
+    return !!autor;
   }
 
   // Acabou o tempo: o jogo escolhe no sorteio por quem está na mesa e ainda não agiu.
@@ -716,7 +724,7 @@ export class Sala {
       t: 'estado', codigo: this.codigo, fase: this.fase, rodada: this.rodada,
       eu: id, dono: this.dono, juiz: this.juiz, config: this.config,
       minimo: MIN_JOGADORES,
-      baralhos: this.opcoes.map(({ id, nome, texto }) => ({ id, nome, texto })),
+      baralhos: this.opcoes.map(({ id, nome, texto, item }) => ({ id, nome, texto, ...(item !== undefined && { item }) })),
       nossas: { perguntas: soma('perguntas'), respostas: soma('respostas') },
       jogadores: this.jogadores.map((j) => ({ id: j.id, nome: j.nome, figura: j.figura, robo: !!j.robo, subindo: !!j.subindo, pontos: j.pontos, online: j.online, jogou: this.jogadas.has(j.id), pronto: this.pronto(j), ganhou: this.ganhos.get(j.id) ?? 0 })),
       regras: REGRAS, tempos: TEMPOS, metas: METAS, rodadas: RODADAS,
@@ -724,7 +732,7 @@ export class Sala {
       trocou: !!eu.trocou,
       roleta: REGRAS.filter((r) => this.config.roleta.includes(r.id)), regra: this.regra, regraDaPlateia: this.regraDaPlateia,
       respostas: this.ordem.length,
-      urna: this.plateia.regrasDaUrna(), restaUrna: this.plateia.espera(),
+      urna: this.plateia.regrasDaUrna(), canal: this.plateia.canal,
       pergunta: this.pergunta,
       subiram: this.subiram,
       derrubadas: this.derrubadas,

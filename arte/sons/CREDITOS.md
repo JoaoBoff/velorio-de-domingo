@@ -1,4 +1,4 @@
-# Sons
+# Sons e música
 
 Todas as gravações de `fontes/` são CC0 1.0 (domínio público): dá para usar, mudar e vender sem pedir nem citar. Citamos mesmo assim.
 
@@ -19,3 +19,7 @@ Todas as gravações de `fontes/` são CC0 1.0 (domínio público): dá para usa
 | caixa | BB, 2HTC Samples Vol 4 | a mesma coleção |
 
 `fazer_sons.py` corta, mistura e grava em `jogo/sons`. O prato e o eco são feitos por conta, no próprio programa. Nenhum som foi gerado por IA.
+
+## Música
+
+`musica.py` escreve as três músicas nota por nota e grava em `jogo/musicas`. O tema é a Marcha Fúnebre de Chopin (Sonata nº 2, 1839), em domínio público, com arranjo e parte do meio feitos para o jogo: banda de circo, samba de boteco e órgão de capela. Os instrumentos são do FluidR3 GM, de Frank Wen, com licença MIT, tocados pelo FluidSynth.

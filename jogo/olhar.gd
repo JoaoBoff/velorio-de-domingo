@@ -7,6 +7,8 @@ var alvo := Vector2.ZERO
 var braco := 0.0
 ## Quanto o corpo vai junto.
 var embalo := 0.0
+## Giros a mais, de um gesto: osso -> Vector3. Veja gestos.gd.
+var gesto := {}
 
 
 func _process_modification() -> void:
@@ -15,6 +17,8 @@ func _process_modification() -> void:
 		_girar("tronco", Vector3(0.10 * embalo - 0.08 * braco, 0, 0))
 		_girar("braco_D", Vector3(-0.55 * braco, 0, 0))
 		_girar("antebraco_D", Vector3(-0.95 * braco, 0, 0))
+	for osso: String in gesto:
+		_girar(osso, gesto[osso])
 
 
 ## Os ossos do pacote nascem tortos. O giro é dado nos eixos do boneco (x para o lado, y para cima), como no kit.py.

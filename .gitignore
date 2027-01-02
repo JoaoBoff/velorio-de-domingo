@@ -2,3 +2,6 @@ node_modules/
 servidor/dados/
 jogo/.godot/
 .claude/
+jogo/nativo/
+saida/
+__pycache__/
